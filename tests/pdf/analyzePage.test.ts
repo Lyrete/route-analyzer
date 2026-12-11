@@ -1,6 +1,6 @@
 import { OPS } from 'pdfjs-dist'
 import { describe, expect, it } from 'vitest'
-import { type Box, classifyOperatorList } from './analyzePage'
+import { type Box, classifyOperatorList } from '@/pdf/analyzePage'
 
 // A4 portrait in points.
 const A4: Box = [0, 0, 595.28, 841.89]

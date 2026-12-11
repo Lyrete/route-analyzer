@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { placeLabels } from './labels'
+import { placeLabels } from '@/geo/labels'
 
 const W = 40
 const H = 16

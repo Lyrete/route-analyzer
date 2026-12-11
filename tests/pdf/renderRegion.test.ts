@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { basePixelsPerMm } from './renderRegion'
+import { basePixelsPerMm } from '@/pdf/renderRegion'
 
 describe('basePixelsPerMm', () => {
   it('caps small pages at ~400 dpi', () => {

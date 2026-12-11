@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { detectScale } from './detectScale'
+import { detectScale } from '@/pdf/detectScale'
 
 const scales = (text: string, fileName?: string) => detectScale(text, fileName).map((c) => c.scale)
 

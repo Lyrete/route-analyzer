@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { mapKey, recallScale, rememberScale } from './scaleMemory'
+import { mapKey, recallScale, rememberScale } from '@/state/scaleMemory'
 
 function memoryStorage() {
   const data = new Map<string, string>()

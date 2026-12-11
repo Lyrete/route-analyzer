@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { type History, pushSnapshot, redo, undo } from './history'
+import { type History, pushSnapshot, redo, undo } from '@/state/history'
 
 interface Snap {
   items: number[]

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { enlargement, formatDistance, formatScale, groundToMm, lineLength, mmToGround } from './scale'
+import { enlargement, formatDistance, formatScale, groundToMm, lineLength, mmToGround } from '@/geo/scale'
 
 describe('scale conversions', () => {
   it('converts paper mm to ground metres', () => {

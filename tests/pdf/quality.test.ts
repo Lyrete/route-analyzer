@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { PageAnalysis } from './analyzePage'
-import { rasterWarning } from './quality'
+import type { PageAnalysis } from '@/pdf/analyzePage'
+import { rasterWarning } from '@/pdf/quality'
 
 function analysis(kind: PageAnalysis['kind'], rasterDpi: number | null): PageAnalysis {
   return { kind, rasterDpi, images: [], imageCoverage: 1, largestImageCoverage: 1, pathOpCount: 0 }

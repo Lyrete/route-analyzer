@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { compareRoutes, legUpRotation, midpoint, rotatedBounds, rotatePoint, routePath, trimLine } from './leg'
-import { OVERPRINT, symbolOnPage } from './symbols'
+import { compareRoutes, legUpRotation, midpoint, rotatedBounds, rotatePoint, routePath, trimLine } from '@/geo/leg'
+import { OVERPRINT, symbolOnPage } from '@/geo/symbols'
 
 const start = [0, 0]
 const end = [100, 0]

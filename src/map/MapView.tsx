@@ -20,7 +20,7 @@ import { createLegTool } from './legTool'
 import { createMeasureDraw, createMeasureLayer, type FormatLength } from './measure'
 import { createPdfBaseSource, createPdfDetailSource } from './pdfImageSource'
 import { type PointerTracker, trackPointerOnMap } from './pointer'
-import { getCurrentView, pendingViewFor, setCurrentView } from './viewHandoff'
+import { getCurrentView, notifyViewChanged, pendingViewFor, setCurrentView } from './viewHandoff'
 
 const formatLength: FormatLength = (coords) =>
   formatDistance(mmToGround(lineLength(coords), useMapStore.getState().originalScale))
@@ -295,6 +295,7 @@ export function MapView() {
     }
 
     map.on('moveend', () => {
+      notifyViewChanged()
       if (animating || !focused) return
       if (!sameView(viewState(map.getView()), focused)) endFocusByUser()
     })
@@ -331,6 +332,7 @@ export function MapView() {
     if (!page || !pageSizeMm || !analysis) {
       c.baseLayer.setSource(null)
       c.detailLayer.setSource(null)
+      store().setRendering(false)
       return
     }
     const [w, h] = pageSizeMm
@@ -360,6 +362,7 @@ export function MapView() {
     }
 
     const base = createPdfBaseSource(page, pageSizeMm, projection)
+    store().setRendering(true)
     c.baseLayer.setSource(base.source)
     // Until the base image is ready, the detail layer covers every zoom level.
     c.detailLayer.setSource(createPdfDetailSource(page, pageSizeMm, projection))
@@ -368,6 +371,9 @@ export function MapView() {
 
     let cancelled = false
     base.ready
+      .finally(() => {
+        if (!cancelled) store().setRendering(false)
+      })
       .then(() => {
         if (cancelled) return
         // A raster map has nothing sharper to show than its own image.
@@ -386,6 +392,7 @@ export function MapView() {
     return () => {
       cancelled = true
       base.cancel()
+      store().setRendering(false)
     }
   }, [page, pageSizeMm, analysis])
 
@@ -437,7 +444,8 @@ export function MapView() {
   return (
     <div
       ref={containerRef}
-      className="h-full w-full"
+      // OL's zoom / rotate buttons only make sense with a map open.
+      className={page ? 'h-full w-full' : 'h-full w-full [&_.ol-control]:hidden'}
       style={{ cursor: tool === 'measure' || tool === 'leg' ? 'crosshair' : undefined }}
     />
   )

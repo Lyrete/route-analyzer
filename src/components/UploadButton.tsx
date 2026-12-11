@@ -1,9 +1,19 @@
 import { UploadIcon } from 'lucide-react'
-import { useRef } from 'react'
+import { type ComponentProps, useRef } from 'react'
 import { Button } from '@/components/ui/button'
 import { useMapStore } from '@/state/store'
 
-export function UploadButton() {
+type ButtonProps = ComponentProps<typeof Button>
+
+export function UploadButton({
+  size = 'sm',
+  variant = 'outline',
+  label = 'Upload map',
+}: {
+  size?: ButtonProps['size']
+  variant?: ButtonProps['variant']
+  label?: string
+}) {
   const inputRef = useRef<HTMLInputElement>(null)
   const openFile = useMapStore((s) => s.openFile)
   const loading = useMapStore((s) => s.loading)
@@ -21,9 +31,9 @@ export function UploadButton() {
           e.target.value = ''
         }}
       />
-      <Button size="sm" variant="outline" disabled={loading} onClick={() => inputRef.current?.click()}>
+      <Button size={size} variant={variant} disabled={loading} onClick={() => inputRef.current?.click()}>
         <UploadIcon />
-        Upload map
+        {label}
       </Button>
     </>
   )

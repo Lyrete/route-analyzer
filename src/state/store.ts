@@ -9,6 +9,9 @@ import { mapKey, recallScale, rememberScale } from './scaleMemory'
 
 export type Tool = 'pan' | 'measure' | 'leg'
 
+/** `opening`: loading the PDF; `analysing`: vector/raster check and scale detection. */
+export type LoadingStage = 'opening' | 'analysing'
+
 export interface Measurement {
   id: string
   /** Polyline in page millimetres. */
@@ -37,6 +40,8 @@ export const ROUTE_COLORS = ['#2563eb', '#ea580c', '#16a34a', '#0891b2', '#ca8a0
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
 
 interface MapState {
+  /** The open PDF file (kept so dev mode can restore it after a reload). */
+  file: File | null
   fileName: string | null
   doc: PDFDocumentProxy | null
   pageNumber: number
@@ -53,6 +58,10 @@ interface MapState {
   /** Ask the user to confirm the original scale (after opening a file). */
   scalePromptOpen: boolean
   loading: boolean
+  /** What is being loaded, for the loading indicator. */
+  loadingStage: LoadingStage | null
+  /** The map is rendering the page image (set by the map view). */
+  rendering: boolean
   error: string | null
 
   /** Scale the PDF is at when printed at 100 %. */
@@ -77,12 +86,14 @@ interface MapState {
   /** Map rotated and fitted so the leg runs from bottom (start) to top (finish). */
   legFocused: boolean
 
-  openFile: (file: File) => Promise<void>
+  /** `promptScale: false` skips asking for the original scale. */
+  openFile: (file: File, opts?: { promptScale?: boolean }) => Promise<void>
   setPage: (pageNumber: number) => Promise<void>
   setOriginalScale: (scale: number) => void
   closeScalePrompt: () => void
   setTargetScale: (scale: number | null) => void
   setTool: (tool: Tool) => void
+  setRendering: (rendering: boolean) => void
   addMeasurement: (coords: number[][]) => void
   removeMeasurement: (id: string) => void
   clearMeasurements: () => void
@@ -148,6 +159,7 @@ export const useMapStore = create<MapState>()((set, get) => {
     })
 
   return {
+  file: null,
   fileName: null,
   doc: null,
   pageNumber: 1,
@@ -159,6 +171,8 @@ export const useMapStore = create<MapState>()((set, get) => {
   rememberedScale: null,
   scalePromptOpen: false,
   loading: false,
+  loadingStage: null,
+  rendering: false,
   error: null,
   originalScale: DEFAULT_SCALE,
   targetScale: null,
@@ -166,9 +180,9 @@ export const useMapStore = create<MapState>()((set, get) => {
   historyVersion: 0,
   ...EMPTY_PAGE_CONTENT,
 
-  openFile: async (file) => {
+  openFile: async (file, opts) => {
     const token = ++loadToken
-    set({ loading: true, error: null })
+    set({ loading: true, loadingStage: 'opening', error: null })
     try {
       const doc = await loadPdf(file)
       if (token !== loadToken) {
@@ -177,13 +191,13 @@ export const useMapStore = create<MapState>()((set, get) => {
       }
       const previous = get().doc
       const key = mapKey(doc.fingerprints[0], file.name)
-      set({ doc, fileName: file.name, mapKey: key, rememberedScale: recallScale(key), page: null, pageSizeMm: null, analysis: null, ...EMPTY_PAGE_CONTENT })
+      set({ doc, file, fileName: file.name, mapKey: key, rememberedScale: recallScale(key), page: null, pageSizeMm: null, analysis: null, ...EMPTY_PAGE_CONTENT })
       void previous?.loadingTask.destroy()
       await get().setPage(1)
-      if (get().doc === doc && get().page) set({ scalePromptOpen: true })
+      if (get().doc === doc && get().page && opts?.promptScale !== false) set({ scalePromptOpen: true })
     } catch (err) {
       if (token === loadToken) {
-        set({ loading: false, error: err instanceof Error ? err.message : String(err) })
+        set({ loading: false, loadingStage: null, error: err instanceof Error ? err.message : String(err) })
       }
     }
   },
@@ -192,7 +206,7 @@ export const useMapStore = create<MapState>()((set, get) => {
     const { doc } = get()
     if (!doc) return
     const token = ++loadToken
-    set({ loading: true, error: null })
+    set({ loading: true, loadingStage: 'analysing', error: null })
     try {
       const page = await doc.getPage(pageNumber)
       const [analysis, text] = await Promise.all([analyzePage(page), getPageText(page)])
@@ -207,10 +221,11 @@ export const useMapStore = create<MapState>()((set, get) => {
         scaleCandidates,
         ...EMPTY_PAGE_CONTENT,
         loading: false,
+        loadingStage: null,
       })
     } catch (err) {
       if (token === loadToken) {
-        set({ loading: false, error: err instanceof Error ? err.message : String(err) })
+        set({ loading: false, loadingStage: null, error: err instanceof Error ? err.message : String(err) })
       }
     }
   },
@@ -223,6 +238,7 @@ export const useMapStore = create<MapState>()((set, get) => {
   closeScalePrompt: () => set({ scalePromptOpen: false }),
   setTargetScale: (targetScale) => set({ targetScale }),
   setTool: (tool) => set({ tool }),
+  setRendering: (rendering) => set({ rendering }),
   addMeasurement: (coords) =>
     edit((s) => ({ measurements: [...s.measurements, { id: crypto.randomUUID(), coords }] })),
   removeMeasurement: (id) => edit((s) => ({ measurements: s.measurements.filter((m) => m.id !== id) })),

@@ -7,6 +7,7 @@ import { MapOverlay } from '@/components/MapOverlay'
 import { MeasurePanel } from '@/components/MeasurePanel'
 import { ScalePrompt } from '@/components/ScalePrompt'
 import { ScaleSettings } from '@/components/ScaleSettings'
+import { ThemeToggle } from '@/components/ThemeToggle'
 import { UploadButton } from '@/components/UploadButton'
 import { Separator } from '@/components/ui/separator'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
@@ -53,6 +54,7 @@ export default function App() {
         <div className="ml-auto flex items-center gap-2">
           {import.meta.env.DEV && page && <DevReloadButton onReload={() => setMapKey((k) => k + 1)} />}
           {page && <UploadButton />}
+          <ThemeToggle />
         </div>
       </header>
       <div className="flex min-h-0 flex-1">

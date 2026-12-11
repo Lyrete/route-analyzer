@@ -117,6 +117,17 @@
     --sidebar-ring: oklch(0.556 0 0);
 }
 
+/* OpenLayers controls (zoom, north arrow) in the UI theme. Set on the viewport so these win
+   over ol.css's :root defaults regardless of stylesheet order. */
+.ol-viewport {
+    --ol-background-color: var(--background);
+    --ol-accent-background-color: var(--accent);
+    --ol-subtle-background-color: color-mix(in oklab, var(--foreground) 20%, transparent);
+    --ol-partial-background-color: color-mix(in oklab, var(--background) 75%, transparent);
+    --ol-foreground-color: var(--foreground);
+    --ol-subtle-foreground-color: var(--muted-foreground);
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;

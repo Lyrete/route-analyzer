@@ -7,7 +7,7 @@ import VectorLayer from 'ol/layer/Vector.js'
 import VectorSource from 'ol/source/Vector.js'
 import { Stroke, Style } from 'ol/style.js'
 import { formatDistance, lineLength, mmToGround } from '@/geo/scale'
-import { controlStyle, type LegStyleContext, overprintSizes, routeLabel } from './legLayers'
+import { controlStyle, type LegStyleContext, overprintSizes, routeLabel, SMOOTH } from './legLayers'
 
 const PREVIEW_COLOR = '#334155'
 /** Clicks closer than this (screen px) to the previous point are ignored (double-click repeats). */
@@ -20,8 +20,6 @@ export interface LegToolOptions extends LegStyleContext {
   placeEnd: (coord: number[]) => void
   addRoute: (waypoints: number[][]) => void
   isPointerOnMap: () => boolean
-  /** Hit test for existing controls (so hovering them shows a move cursor). */
-  isOverControl: (event: MapBrowserEvent) => boolean
   onDrawingChange: (drawing: boolean) => void
 }
 
@@ -36,7 +34,7 @@ export function createLegTool(opts: LegToolOptions) {
   let cursor: number[] | null = null
 
   const previewSource = new VectorSource()
-  const previewLayer = new VectorLayer({ source: previewSource, zIndex: 10 })
+  const previewLayer = new VectorLayer({ source: previewSource, zIndex: 10, ...SMOOTH })
 
   const setDrawing = (value: boolean) => {
     if (drawing === value) return
@@ -121,7 +119,6 @@ export function createLegTool(opts: LegToolOptions) {
       switch (event.type) {
         case 'pointermove':
           cursor = event.coordinate
-          map.getViewport()?.style.setProperty('cursor', !drawing && opts.isOverControl(event) ? 'move' : '')
           render()
           return true
         case 'click':
@@ -141,7 +138,6 @@ export function createLegTool(opts: LegToolOptions) {
     if (!interaction.getActive()) {
       reset()
       cursor = null
-      interaction.getMap()?.getViewport()?.style.removeProperty('cursor')
     }
   })
 

@@ -1,6 +1,6 @@
 import { lineLength, mmToGround } from './scale'
 
-type Coord = number[]
+export type Coord = number[]
 
 /** Full route polyline: start control, waypoints, end control. */
 export function routePath(start: Coord, waypoints: readonly Coord[], end: Coord): Coord[] {
@@ -100,4 +100,29 @@ export function compareRoutes(
       overStraight: straight > 0 ? lengths[i] / straight - 1 : 0,
     })),
   }
+}
+
+/**
+ * OpenLayers view rotation (radians, positive = map turned clockwise) that puts `end`
+ * straight above `start` on screen.
+ */
+export function legUpRotation(start: Coord, end: Coord): number {
+  return -Math.atan2(end[0] - start[0], end[1] - start[1])
+}
+
+/** Rotates `p` around `origin` by `angle` radians counter-clockwise. */
+export function rotatePoint(p: Coord, angle: number, origin: Coord = [0, 0]): Coord {
+  const dx = p[0] - origin[0]
+  const dy = p[1] - origin[1]
+  const cos = Math.cos(angle)
+  const sin = Math.sin(angle)
+  return [origin[0] + dx * cos - dy * sin, origin[1] + dx * sin + dy * cos]
+}
+
+/** Bounding box [minX, minY, maxX, maxY] of `points` after rotating them by `angle` around `origin`. */
+export function rotatedBounds(points: readonly Coord[], angle: number, origin: Coord = [0, 0]): number[] {
+  const rotated = points.map((p) => rotatePoint(p, angle, origin))
+  const xs = rotated.map((p) => p[0])
+  const ys = rotated.map((p) => p[1])
+  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]
 }

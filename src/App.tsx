@@ -1,6 +1,7 @@
 import { HandIcon, LoaderCircleIcon, RouteIcon, RulerIcon } from 'lucide-react'
 import { useState } from 'react'
 import { LegPanel } from '@/components/LegPanel'
+import { MapControls } from '@/components/MapControls'
 import { MapInfoPanel } from '@/components/MapInfoPanel'
 import { MeasurePanel } from '@/components/MeasurePanel'
 import { ScalePrompt } from '@/components/ScalePrompt'
@@ -8,6 +9,8 @@ import { ScaleSettings } from '@/components/ScaleSettings'
 import { UploadButton } from '@/components/UploadButton'
 import { Separator } from '@/components/ui/separator'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { useUndoRedoShortcuts } from '@/hooks/useUndoRedoShortcuts'
+import { DevReloadButton } from '@/dev/DevReloadButton'
 import { MapView } from '@/map/MapView'
 import { type Tool, useMapStore } from '@/state/store'
 
@@ -19,6 +22,9 @@ export default function App() {
   const setTool = useMapStore((s) => s.setTool)
   const openFile = useMapStore((s) => s.openFile)
   const [dragging, setDragging] = useState(false)
+  // Dev: bumping the key rebuilds the OpenLayers map with the latest (hot-reloaded) code.
+  const [mapKey, setMapKey] = useState(0)
+  useUndoRedoShortcuts()
 
   return (
     <div className="flex h-svh flex-col">
@@ -45,7 +51,8 @@ export default function App() {
             Leg
           </ToggleGroupItem>
         </ToggleGroup>
-        <div className="ml-auto">
+        <div className="ml-auto flex items-center gap-2">
+          {import.meta.env.DEV && page && <DevReloadButton onReload={() => setMapKey((k) => k + 1)} />}
           <UploadButton />
         </div>
       </header>
@@ -66,7 +73,8 @@ export default function App() {
             if (file) void openFile(file)
           }}
         >
-          <MapView />
+          <MapView key={mapKey} />
+          <MapControls />
           {!page && !loading && (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-8 text-center text-sm text-muted-foreground">
               {error ? (

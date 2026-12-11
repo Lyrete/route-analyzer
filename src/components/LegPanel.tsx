@@ -1,5 +1,6 @@
 import { XIcon } from 'lucide-react'
 import { useMemo } from 'react'
+import { LegExportDialog } from '@/components/LegExportDialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { compareRoutes } from '@/geo/leg'
@@ -16,6 +17,7 @@ export function LegPanel() {
   const originalScale = useMapStore((s) => s.originalScale)
   const hoveredRouteId = useMapStore((s) => s.hoveredRouteId)
   const renameRoute = useMapStore((s) => s.renameRoute)
+  const checkpoint = useMapStore((s) => s.checkpoint)
   const removeRoute = useMapStore((s) => s.removeRoute)
   const setHoveredRoute = useMapStore((s) => s.setHoveredRoute)
   const clearLeg = useMapStore((s) => s.clearLeg)
@@ -38,9 +40,12 @@ export function LegPanel() {
       <div className="flex items-center justify-between">
         <h2 className="text-sm font-semibold">Leg</h2>
         {start && (
-          <Button size="xs" variant="ghost" onClick={clearLeg}>
-            Clear
-          </Button>
+          <div className="flex items-center gap-1">
+            <LegExportDialog />
+            <Button size="xs" variant="ghost" onClick={clearLeg}>
+              Clear
+            </Button>
+          </div>
         )}
       </div>
 
@@ -73,7 +78,9 @@ export function LegPanel() {
                       className="min-w-0 flex-1 truncate bg-transparent text-sm font-medium outline-none focus-visible:underline"
                       value={route.name}
                       aria-label="Route name"
-                      onChange={(e) => renameRoute(route.id, e.target.value)}
+                      // One undo step per rename, not per keystroke.
+                      onFocus={checkpoint}
+                      onChange={(e) => renameRoute(route.id, e.target.value, { record: false })}
                     />
                     <span className="text-sm font-semibold tabular-nums">{formatDistance(stats.length)}</span>
                   </div>

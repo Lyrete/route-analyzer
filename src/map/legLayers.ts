@@ -1,19 +1,54 @@
 import Feature, { type FeatureLike } from 'ol/Feature.js'
 import LineString from 'ol/geom/LineString.js'
+import MultiPoint from 'ol/geom/MultiPoint.js'
 import Point from 'ol/geom/Point.js'
 import type SimpleGeometry from 'ol/geom/SimpleGeometry.js'
 import VectorLayer from 'ol/layer/Vector.js'
 import VectorSource from 'ol/source/Vector.js'
 import { Circle, Fill, Stroke, Style, Text } from 'ol/style.js'
-import { midpoint, routePath, trimLine } from '@/geo/leg'
+import { placeLabels } from '@/geo/labels'
+import { routePath, rotatePoint, trimLine } from '@/geo/leg'
 import { formatDistance, lineLength, mmToGround } from '@/geo/scale'
 import { OVERPRINT, OVERPRINT_COLOR, symbolOnPage } from '@/geo/symbols'
 import type { Control, Route } from '@/state/store'
+
+/**
+ * Re-render on every frame while zooming / panning. Overprint symbols are sized in paper mm,
+ * so otherwise they'd only resize when the zoom ends. Cheap: only a handful of features.
+ */
+export const SMOOTH = { updateWhileAnimating: true, updateWhileInteracting: true } as const
 
 export interface LegStyleContext {
   originalScale: () => number
   targetScale: () => number
   hoveredRouteId: () => string | null
+  /** Control under the pointer (highlighted to show it can be dragged). */
+  hoveredControlId: () => string | null
+  /** View rotation (labels are placed in screen space). */
+  rotation: () => number
+}
+
+const LABEL_FONT = '600 11px "Geist Variable", sans-serif'
+/** Label box incl. padding [2, 4, 1, 4] (px). */
+const LABEL_HEIGHT = 16
+let measureContext: CanvasRenderingContext2D | null = null
+function labelWidth(text: string): number {
+  measureContext ??= document.createElement('canvas').getContext('2d')!
+  measureContext.font = LABEL_FONT
+  return measureContext.measureText(text).width + 8
+}
+
+/** Point handle of a route: `grab` = an existing point under the pointer, `add` = where a new one would go. */
+export function routePointStyle(color: string, kind: 'point' | 'grab' | 'add'): Style {
+  const image =
+    kind === 'grab'
+      ? new Circle({ radius: 6.5, fill: new Fill({ color }), stroke: new Stroke({ color: 'white', width: 2 }) })
+      : new Circle({
+          radius: kind === 'add' ? 4.5 : 4,
+          fill: new Fill({ color: 'white' }),
+          stroke: new Stroke({ color, width: 2 }),
+        })
+  return new Style({ image, zIndex: 2 })
 }
 
 /** Control circle radius and overprint line width in page mm at the current scales. */
@@ -26,13 +61,17 @@ export function overprintSizes(ctx: LegStyleContext) {
   }
 }
 
-/** Purple control circle; the faint fill makes the whole circle grabbable. */
-export function controlStyle(radiusPx: number, lineWidthPx: number, opacity = 1): Style {
+/**
+ * Purple control circle. The faint fill makes the whole circle grabbable; a hovered
+ * control gets a tinted fill and a heavier ring to show it can be moved.
+ */
+export function controlStyle(radiusPx: number, lineWidthPx: number, opacity = 1, hovered = false): Style {
+  const width = Math.max(1, lineWidthPx)
   return new Style({
     image: new Circle({
       radius: radiusPx,
-      fill: new Fill({ color: 'rgba(255,255,255,0.01)' }),
-      stroke: new Stroke({ color: withAlpha(OVERPRINT_COLOR, opacity), width: Math.max(1, lineWidthPx) }),
+      fill: new Fill({ color: hovered ? withAlpha(OVERPRINT_COLOR, 0.15) : 'rgba(255,255,255,0.01)' }),
+      stroke: new Stroke({ color: withAlpha(OVERPRINT_COLOR, opacity), width: hovered ? width + 1.5 : width }),
     }),
   })
 }
@@ -48,7 +87,7 @@ export function routeLabel(text: string, at: number[], color: string): Style {
     geometry: new Point(at),
     text: new Text({
       text,
-      font: '600 11px "Geist Variable", sans-serif',
+      font: LABEL_FONT,
       fill: new Fill({ color: 'white' }),
       backgroundFill: new Fill({ color }),
       padding: [2, 4, 1, 4],
@@ -68,6 +107,7 @@ export function createLegLayers(ctx: LegStyleContext) {
 
   const legLineLayer = new VectorLayer({
     source: legLineSource,
+    ...SMOOTH,
     style: (feature: FeatureLike, resolution: number) => {
       const { radius, lineWidth } = overprintSizes(ctx)
       const coords = (feature.getGeometry() as LineString).getCoordinates()
@@ -80,35 +120,87 @@ export function createLegLayers(ctx: LegStyleContext) {
     },
   })
 
+  // Length labels sit beside their route, clear of every line, control and other label.
+  // Placed together in screen pixels; recomputed when the view or the content changes.
+  let labelCache: { key: string; positions: Map<string, number[]> } | null = null
+  const labelPositions = (resolution: number) => {
+    const rotation = ctx.rotation()
+    const key = [
+      resolution,
+      rotation,
+      routeSource.getRevision(),
+      legLineSource.getRevision(),
+      controlSource.getRevision(),
+      ctx.originalScale(),
+      ctx.targetScale(),
+    ].join('|')
+    if (labelCache?.key === key) return labelCache.positions
+    const toScreen = (p: number[]) => rotatePoint(p, -rotation).map((v) => v / resolution)
+    const toMap = (s: number[]) => rotatePoint([s[0] * resolution, s[1] * resolution], rotation)
+    // In list order, so labels don't swap places as routes change.
+    const features = routeSource.getFeatures().sort((a, b) => (a.get('order') as number) - (b.get('order') as number))
+    const routes = features.map((f) => {
+      const coords = (f.getGeometry() as LineString).getCoordinates()
+      return { id: String(f.getId()), coords, screen: coords.map(toScreen) }
+    })
+    const { radius } = overprintSizes(ctx)
+    const placed = placeLabels(
+      // Hidden when zoomed out so far that labels would cover the leg.
+      routes
+        .filter((r) => lineLength(r.coords) / resolution > 60)
+        .map((r) => ({
+          id: r.id,
+          path: r.screen,
+          width: labelWidth(formatDistance(mmToGround(lineLength(r.coords), ctx.originalScale()))),
+          height: LABEL_HEIGHT,
+        })),
+      {
+        lines: legLineSource.getFeatures().map((f) => (f.getGeometry() as LineString).getCoordinates().map(toScreen)),
+        circles: controlSource.getFeatures().map((f) => ({
+          center: toScreen((f.getGeometry() as Point).getCoordinates()),
+          radius: radius / resolution + 2,
+        })),
+      },
+      // Clear of the white route halo.
+      { gap: 6, padding: 2 },
+    )
+    const positions = new Map([...placed].map(([id, s]) => [id, toMap(s)]))
+    labelCache = { key, positions }
+    return positions
+  }
+
+  // Routes run all the way to the control centres (where they are measured from).
   const routeLayer = new VectorLayer({
     source: routeSource,
+    ...SMOOTH,
     style: (feature: FeatureLike, resolution: number) => {
-      const { radius } = overprintSizes(ctx)
       const coords = (feature.getGeometry() as LineString).getCoordinates()
-      const trimmed = trimLine(coords, radius, radius)
-      if (trimmed.length < 2) return undefined
       const color = feature.get('color') as string
       const hovered = ctx.hoveredRouteId() === feature.getId()
       const width = hovered ? 4 : 2.5
-      const geometry = new LineString(trimmed)
       const styles = [
-        new Style({ geometry, stroke: new Stroke({ color: 'rgba(255,255,255,0.9)', width: width + 3 }) }),
-        new Style({ geometry, stroke: new Stroke({ color, width }), zIndex: hovered ? 1 : 0 }),
+        new Style({ stroke: new Stroke({ color: 'rgba(255,255,255,0.9)', width: width + 3 }) }),
+        new Style({ stroke: new Stroke({ color, width }), zIndex: hovered ? 1 : 0 }),
       ]
-      const mid = midpoint(trimmed)
-      // Hide labels when zoomed out so far that they would cover the leg.
-      if (mid && lineLength(trimmed) / resolution > 60) {
-        styles.push(routeLabel(formatDistance(mmToGround(lineLength(coords), ctx.originalScale())), mid, color))
+      // Hovered: show the route's own points, so it is clear what can be dragged.
+      if (hovered && coords.length > 2) {
+        const handle = routePointStyle(color, 'point')
+        handle.setGeometry(new MultiPoint(coords.slice(1, -1)))
+        styles.push(handle)
       }
+      const at = labelPositions(resolution).get(String(feature.getId()))
+      if (at) styles.push(routeLabel(formatDistance(mmToGround(lineLength(coords), ctx.originalScale())), at, color))
       return styles
     },
   })
 
   const controlLayer = new VectorLayer({
     source: controlSource,
-    style: (_feature: FeatureLike, resolution: number) => {
+    ...SMOOTH,
+    style: (feature: FeatureLike, resolution: number) => {
       const { radius, lineWidth } = overprintSizes(ctx)
-      return controlStyle(radius / resolution, lineWidth / resolution)
+      const hovered = ctx.hoveredControlId() === feature.getId()
+      return controlStyle(radius / resolution, lineWidth / resolution, 1, hovered)
     },
   })
 
@@ -129,6 +221,7 @@ export function createLegLayers(ctx: LegStyleContext) {
       start && end ? routes.map((r) => ({ id: r.id, coords: routePath(start, r.waypoints, end), color: r.color })) : [],
       (coords) => new LineString(coords),
     )
+    routes.forEach((r, i) => routeSource.getFeatureById(r.id)?.set('order', i, true))
   }
 
   const refresh = () => {

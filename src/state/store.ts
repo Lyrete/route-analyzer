@@ -4,6 +4,7 @@ import { DEFAULT_SCALE, MM_PER_PT } from '@/geo/scale'
 import { analyzePage, type PageAnalysis } from '@/pdf/analyzePage'
 import { detectScale, getPageText, type ScaleCandidate } from '@/pdf/detectScale'
 import { loadPdf } from '@/pdf/pdfjs'
+import { pushSnapshot, redo, undo } from './history'
 
 export type Tool = 'pan' | 'measure' | 'leg'
 
@@ -63,6 +64,14 @@ interface MapState {
   routes: Route[]
   hoveredRouteId: string | null
 
+  /** Undo history of the editable content (controls, leg, routes, measurements). */
+  past: EditSnapshot[]
+  future: EditSnapshot[]
+  /** Incremented on undo/redo, so the map can cancel drawings in progress. */
+  historyVersion: number
+  /** Map rotated and fitted so the leg runs from bottom (start) to top (finish). */
+  legFocused: boolean
+
   openFile: (file: File) => Promise<void>
   setPage: (pageNumber: number) => Promise<void>
   setOriginalScale: (scale: number) => void
@@ -75,14 +84,40 @@ interface MapState {
 
   /** Places (or replaces) the leg's start or end control. */
   placeLegControl: (role: LegRole, coord: number[]) => void
-  moveControl: (id: string, coord: number[]) => void
+  /** `record: false` for continuous changes after a `checkpoint()` (e.g. while dragging). */
+  moveControl: (id: string, coord: number[], opts?: EditOptions) => void
   clearLeg: () => void
   addRoute: (waypoints: number[][]) => void
   updateRouteWaypoints: (id: string, waypoints: number[][]) => void
-  renameRoute: (id: string, name: string) => void
+  renameRoute: (id: string, name: string, opts?: EditOptions) => void
   removeRoute: (id: string) => void
   setHoveredRoute: (id: string | null) => void
+
+  /** Records the current state as an undo step (before a continuous change). */
+  checkpoint: () => void
+  undo: () => void
+  redo: () => void
+  setLegFocused: (focused: boolean) => void
 }
+
+interface EditOptions {
+  record?: boolean
+}
+
+/** The editable content covered by undo/redo. */
+export interface EditSnapshot {
+  controls: Control[]
+  leg: { startId: string | null; endId: string | null }
+  routes: Route[]
+  measurements: Measurement[]
+}
+
+const snapshotOf = (s: MapState): EditSnapshot => ({
+  controls: s.controls,
+  leg: s.leg,
+  routes: s.routes,
+  measurements: s.measurements,
+})
 
 /** Cleared whenever a different page is shown. */
 const EMPTY_PAGE_CONTENT = {
@@ -91,12 +126,23 @@ const EMPTY_PAGE_CONTENT = {
   leg: { startId: null, endId: null },
   routes: [],
   hoveredRouteId: null,
+  past: [],
+  future: [],
+  legFocused: false,
 } satisfies Partial<MapState>
 
 // Guards against out-of-order async loads when files/pages change quickly.
 let loadToken = 0
 
-export const useMapStore = create<MapState>()((set, get) => ({
+export const useMapStore = create<MapState>()((set, get) => {
+  /** Applies an edit; unless `record` is false, the previous state becomes an undo step. */
+  const edit = (update: (s: MapState) => Partial<MapState>, record = true) =>
+    set((s) => {
+      const changes = update(s)
+      return record ? { ...changes, past: pushSnapshot(s.past, snapshotOf(s)), future: [] } : changes
+    })
+
+  return {
   fileName: null,
   doc: null,
   pageNumber: 1,
@@ -110,6 +156,7 @@ export const useMapStore = create<MapState>()((set, get) => ({
   originalScale: DEFAULT_SCALE,
   targetScale: null,
   tool: 'pan',
+  historyVersion: 0,
   ...EMPTY_PAGE_CONTENT,
 
   openFile: async (file) => {
@@ -165,12 +212,12 @@ export const useMapStore = create<MapState>()((set, get) => ({
   setTargetScale: (targetScale) => set({ targetScale }),
   setTool: (tool) => set({ tool }),
   addMeasurement: (coords) =>
-    set((s) => ({ measurements: [...s.measurements, { id: crypto.randomUUID(), coords }] })),
-  removeMeasurement: (id) => set((s) => ({ measurements: s.measurements.filter((m) => m.id !== id) })),
-  clearMeasurements: () => set({ measurements: [] }),
+    edit((s) => ({ measurements: [...s.measurements, { id: crypto.randomUUID(), coords }] })),
+  removeMeasurement: (id) => edit((s) => ({ measurements: s.measurements.filter((m) => m.id !== id) })),
+  clearMeasurements: () => edit(() => ({ measurements: [] })),
 
   placeLegControl: (role, coord) =>
-    set((s) => {
+    edit((s) => {
       const key = role === 'start' ? 'startId' : 'endId'
       const existing = s.leg[key]
       if (existing) {
@@ -179,10 +226,12 @@ export const useMapStore = create<MapState>()((set, get) => ({
       const control = { id: crypto.randomUUID(), coord }
       return { controls: [...s.controls, control], leg: { ...s.leg, [key]: control.id } }
     }),
-  moveControl: (id, coord) => set((s) => ({ controls: s.controls.map((c) => (c.id === id ? { ...c, coord } : c)) })),
-  clearLeg: () => set({ controls: [], leg: { startId: null, endId: null }, routes: [], hoveredRouteId: null }),
+  moveControl: (id, coord, opts) =>
+    edit((s) => ({ controls: s.controls.map((c) => (c.id === id ? { ...c, coord } : c)) }), opts?.record),
+  clearLeg: () =>
+    edit(() => ({ controls: [], leg: { startId: null, endId: null }, routes: [], hoveredRouteId: null })),
   addRoute: (waypoints) =>
-    set((s) => {
+    edit((s) => {
       const names = new Set(s.routes.map((r) => r.name))
       const letter = [...LETTERS].find((l) => !names.has(`Route ${l}`)) ?? String(s.routes.length + 1)
       const used = new Set(s.routes.map((r) => r.color))
@@ -190,15 +239,34 @@ export const useMapStore = create<MapState>()((set, get) => ({
       return { routes: [...s.routes, { id: crypto.randomUUID(), name: `Route ${letter}`, color, waypoints }] }
     }),
   updateRouteWaypoints: (id, waypoints) =>
-    set((s) => ({ routes: s.routes.map((r) => (r.id === id ? { ...r, waypoints } : r)) })),
-  renameRoute: (id, name) => set((s) => ({ routes: s.routes.map((r) => (r.id === id ? { ...r, name } : r)) })),
+    edit((s) => ({ routes: s.routes.map((r) => (r.id === id ? { ...r, waypoints } : r)) })),
+  renameRoute: (id, name, opts) =>
+    edit((s) => ({ routes: s.routes.map((r) => (r.id === id ? { ...r, name } : r)) }), opts?.record),
   removeRoute: (id) =>
-    set((s) => ({
+    edit((s) => ({
       routes: s.routes.filter((r) => r.id !== id),
       hoveredRouteId: s.hoveredRouteId === id ? null : s.hoveredRouteId,
     })),
   setHoveredRoute: (hoveredRouteId) => set({ hoveredRouteId }),
-}))
+
+  checkpoint: () => set((s) => ({ past: pushSnapshot(s.past, snapshotOf(s)), future: [] })),
+  undo: () =>
+    set((s) => {
+      const result = undo(s, snapshotOf(s))
+      if (!result) return {}
+      const { past, future, state } = result
+      return { ...state, past, future, historyVersion: s.historyVersion + 1 }
+    }),
+  redo: () =>
+    set((s) => {
+      const result = redo(s, snapshotOf(s))
+      if (!result) return {}
+      const { past, future, state } = result
+      return { ...state, past, future, historyVersion: s.historyVersion + 1 }
+    }),
+  setLegFocused: (legFocused) => set({ legFocused }),
+  }
+})
 
 /** Effective working scale (target, or original when no target is set). */
 export const selectTargetScale = (s: MapState) => s.targetScale ?? s.originalScale

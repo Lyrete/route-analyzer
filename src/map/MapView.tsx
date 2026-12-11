@@ -5,29 +5,62 @@ import { defaults as defaultControls } from 'ol/control/defaults.js'
 import { defaults as defaultInteractions } from 'ol/interaction/defaults.js'
 import Modify from 'ol/interaction/Modify.js'
 import Translate, { type TranslateEvent } from 'ol/interaction/Translate.js'
+import type { FeatureLike } from 'ol/Feature.js'
 import type LineString from 'ol/geom/LineString.js'
 import type Point from 'ol/geom/Point.js'
 import ImageLayer from 'ol/layer/Image.js'
 import Projection from 'ol/proj/Projection.js'
 import type ImageSource from 'ol/source/Image.js'
 import { useEffect, useRef } from 'react'
+import { legUpRotation, rotatedBounds, rotatePoint, routePath } from '@/geo/leg'
 import { formatDistance, lineLength, mmToGround } from '@/geo/scale'
 import { selectLegEnd, selectLegStart, selectTargetScale, useMapStore } from '@/state/store'
-import { createLegLayers, type LegStyleContext } from './legLayers'
+import { createLegLayers, type LegStyleContext, overprintSizes, routePointStyle } from './legLayers'
 import { createLegTool } from './legTool'
 import { createMeasureDraw, createMeasureLayer, type FormatLength } from './measure'
 import { createPdfBaseSource, createPdfDetailSource } from './pdfImageSource'
 import { type PointerTracker, trackPointerOnMap } from './pointer'
+import { getCurrentView, pendingViewFor, setCurrentView } from './viewHandoff'
 
 const formatLength: FormatLength = (coords) =>
   formatDistance(mmToGround(lineLength(coords), useMapStore.getState().originalScale))
 
 const store = () => useMapStore.getState()
 
+/** Map-only hover state (not worth a store update on every pointer move). */
+const hover = { controlId: null as string | null }
+
 const legStyleContext: LegStyleContext = {
   originalScale: () => store().originalScale,
   targetScale: () => selectTargetScale(store()),
   hoveredRouteId: () => store().hoveredRouteId,
+  hoveredControlId: () => hover.controlId,
+  rotation: () => getCurrentView()?.getRotation() ?? 0,
+}
+
+/** Screen padding (px) around the leg when it is focused. */
+const FOCUS_PADDING = 48
+const FOCUS_DURATION = 350
+
+interface ViewState {
+  view: View
+  center: number[]
+  resolution: number
+  rotation: number
+}
+
+function viewState(view: View): ViewState {
+  return { view, center: view.getCenter()!, resolution: view.getResolution()!, rotation: view.getRotation() }
+}
+
+/** Whether the view is still where it was put (within half a screen pixel). */
+function sameView(a: ViewState, b: ViewState): boolean {
+  return (
+    a.view === b.view &&
+    Math.hypot(a.center[0] - b.center[0], a.center[1] - b.center[1]) < a.resolution / 2 &&
+    Math.abs(a.resolution / b.resolution - 1) < 1e-6 &&
+    Math.abs(a.rotation - b.rotation) < 1e-6
+  )
 }
 
 let projectionCounter = 0
@@ -44,7 +77,9 @@ export function MapView() {
     legTool: ReturnType<typeof createLegTool>
     modify: Modify
     translate: Translate
-    updateModify: () => void
+    updateEditing: () => void
+    focusLeg: () => void
+    unfocusLeg: () => void
   } | null>(null)
 
   const page = useMapStore((s) => s.page)
@@ -59,6 +94,8 @@ export function MapView() {
   const legEnd = useMapStore(selectLegEnd)
   const routes = useMapStore((s) => s.routes)
   const hoveredRouteId = useMapStore((s) => s.hoveredRouteId)
+  const historyVersion = useMapStore((s) => s.historyVersion)
+  const legFocused = useMapStore((s) => s.legFocused)
 
   // Create the map once.
   useEffect(() => {
@@ -77,7 +114,20 @@ export function MapView() {
 
     // Leg comparison: controls, routes and the tool that places / draws them.
     const leg = createLegLayers(legStyleContext)
-    const modify = new Modify({ source: leg.routeSource })
+    // Route ends sit at the control centres; no vertex marker there (dragging moves the control).
+    // Its marker: a filled handle on an existing point (drag it), a hollow one on a line (new point).
+    const modify = new Modify({
+      source: leg.routeSource,
+      style: (feature) => {
+        const at = (feature.getGeometry() as Point).getCoordinates()
+        const { radius } = overprintSizes(legStyleContext)
+        const onControl = store().controls.some((c) => Math.hypot(c.coord[0] - at[0], c.coord[1] - at[1]) <= radius)
+        if (onControl) return undefined
+        const route = (feature.get('features') as FeatureLike[] | undefined)?.[0]
+        const color = (route?.get('color') as string | undefined) ?? '#0f172a'
+        return routePointStyle(color, feature.get('existing') ? 'grab' : 'add')
+      },
+    })
     modify.on('modifyend', (e) => {
       for (const f of e.features.getArray()) {
         // Endpoints always follow the controls; keep only the waypoints.
@@ -85,29 +135,55 @@ export function MapView() {
         store().updateRouteWaypoints(String(f.getId()), coords.slice(1, -1))
       }
     })
+    // Translate shows grab / grabbing cursors over the controls. A whole drag is one undo step.
     const translate = new Translate({ layers: [leg.controlLayer] })
     const onTranslate = (e: TranslateEvent) => {
       for (const f of e.features.getArray()) {
-        store().moveControl(String(f.getId()), (f.getGeometry() as Point).getCoordinates())
+        store().moveControl(String(f.getId()), (f.getGeometry() as Point).getCoordinates(), { record: false })
       }
     }
+    translate.on('translatestart', () => store().checkpoint())
     translate.on('translating', onTranslate)
     translate.on('translateend', onTranslate)
 
     const map = new OlMap({
       target: containerRef.current!,
-      controls: defaultControls({ attribution: false, rotate: false }),
+      // The rotate control (a north arrow) only shows while the map is rotated (leg focus).
+      controls: defaultControls({ attribution: false, rotateOptions: { tipLabel: 'Reset rotation (north up)' } }),
       interactions: defaultInteractions({ altShiftDragRotate: false, pinchRotate: false }),
     })
+
+    let legDrawing = false
+    let movedSinceDraw = true
+
+    // Route hovered on the map (the sidebar list sets the same highlight).
+    let mapHoveredRoute: string | null = null
+    const setMapHoveredRoute = (id: string | null) => {
+      if (mapHoveredRoute === id) return
+      const previous = mapHoveredRoute
+      mapHoveredRoute = id
+      // Don't clear a highlight that the sidebar list set.
+      if (id || store().hoveredRouteId === previous) store().setHoveredRoute(id)
+    }
+
+    const setHoveredControl = (id: string | null) => {
+      if (hover.controlId === id) return
+      hover.controlId = id
+      leg.controlLayer.changed()
+    }
 
     // Route editing is only active when it can't leave a stale vertex marker behind:
     // in the leg tool, not while drawing, and with the pointer on the map (deactivating
     // Modify removes its marker). After a route is drawn it waits for the next move.
-    let legDrawing = false
-    let movedSinceDraw = true
-    const updateModify = () => {
-      const active = store().tool === 'leg' && !legDrawing && movedSinceDraw && (pointer?.isOnMap() ?? false)
+    // Controls can be dragged whenever no route is being drawn.
+    const updateEditing = () => {
+      const legTool = store().tool === 'leg'
+      const active = legTool && !legDrawing && movedSinceDraw && (pointer?.isOnMap() ?? false)
       if (modify.getActive() !== active) modify.setActive(active)
+      if (!active) setMapHoveredRoute(null)
+      const canMove = legTool && !legDrawing
+      if (translate.getActive() !== canMove) translate.setActive(canMove)
+      if (!canMove || !(pointer?.isOnMap() ?? false)) setHoveredControl(null)
     }
 
     const legTool = createLegTool({
@@ -118,11 +194,10 @@ export function MapView() {
       placeEnd: (coord) => store().placeLegControl('end', coord),
       addRoute: (waypoints) => store().addRoute(waypoints),
       isPointerOnMap: () => pointer?.isOnMap() ?? false,
-      isOverControl: (e) => map.hasFeatureAtPixel(e.pixel, { layerFilter: (l) => l === leg.controlLayer }),
       onDrawingChange: (drawing) => {
         legDrawing = drawing
         movedSinceDraw = false
-        updateModify()
+        updateEditing()
       },
     })
     for (const tool of [legTool.interaction, modify, translate]) tool.setActive(false)
@@ -139,13 +214,105 @@ export function MapView() {
     pointer = trackPointerOnMap(map, () => {
       draw.refresh()
       legTool.refresh()
-      updateModify()
+      updateEditing()
+      if (!pointer?.isOnMap()) setMapHoveredRoute(null)
     })
-    map.on('pointermove', () => {
+    map.on('pointermove', (e) => {
       movedSinceDraw = true
-      updateModify()
+      updateEditing()
+      if (translate.getActive()) {
+        const id = map.forEachFeatureAtPixel(e.pixel, (f) => String(f.getId()), {
+          layerFilter: (l) => l === leg.controlLayer,
+        })
+        setHoveredControl(id ?? null)
+      }
+      // Highlight the route under the pointer (and its points) while routes can be edited.
+      const routeId =
+        modify.getActive() && !hover.controlId
+          ? map.forEachFeatureAtPixel(e.pixel, (f) => String(f.getId()), {
+              layerFilter: (l) => l === leg.routeLayer,
+              hitTolerance: 6,
+            })
+          : undefined
+      setMapHoveredRoute(routeId ?? null)
     })
-    ctx.current = { map, baseLayer, detailLayer, measure, draw, leg, legTool, modify, translate, updateModify }
+
+    // Leg focus: rotate and fit the map so the leg runs from the bottom (start) to the top
+    // (finish). Any other change of the view (pan, zoom, north arrow) ends the focus.
+    let saved: ViewState | null = null // view to go back to
+    let focused: ViewState | null = null // where the focus put the view
+    let animating = false
+
+    const endFocusByUser = () => {
+      saved = null
+      focused = null
+      if (store().legFocused) store().setLegFocused(false)
+    }
+
+    const focusLeg = () => {
+      const view = map.getView()
+      const size = map.getSize()
+      const s = store()
+      const start = selectLegStart(s)
+      const end = selectLegEnd(s)
+      if (!start || !end || !size || !view.getCenter()) return endFocusByUser()
+      const rotation = legUpRotation(start, end)
+      const points = [start, end, ...s.routes.flatMap((r) => routePath(start, r.waypoints, end))]
+      // Bounds on screen axes: the view rotation turns map vectors by -rotation on screen.
+      const [minX, minY, maxX, maxY] = rotatedBounds(points, -rotation)
+      const { radius } = overprintSizes(legStyleContext)
+      const width = maxX - minX + 2 * radius
+      const height = maxY - minY + 2 * radius
+      const resolution = Math.max(
+        width / Math.max(1, size[0] - 2 * FOCUS_PADDING),
+        height / Math.max(1, size[1] - 2 * FOCUS_PADDING),
+        view.getMinResolution(),
+      )
+      const center = rotatePoint([(minX + maxX) / 2, (minY + maxY) / 2], rotation)
+      if (!saved) saved = viewState(view)
+      animating = true
+      view.animate({ center, resolution, rotation, duration: FOCUS_DURATION }, (complete) => {
+        animating = false
+        // Interrupted by the user (e.g. a wheel zoom): treat it as leaving the focus.
+        if (!complete) return endFocusByUser()
+        focused = viewState(view)
+      })
+    }
+
+    const unfocusLeg = () => {
+      const view = map.getView()
+      const target = saved
+      saved = null
+      focused = null
+      if (animating) view.cancelAnimations()
+      if (target && target.view === view) {
+        view.animate(
+          { center: target.center, resolution: target.resolution, rotation: target.rotation, duration: FOCUS_DURATION },
+          // The animated rotation can end a hair off; exactly 0 hides the north arrow again.
+          (complete) => complete && view.setRotation(target.rotation),
+        )
+      }
+    }
+
+    map.on('moveend', () => {
+      if (animating || !focused) return
+      if (!sameView(viewState(map.getView()), focused)) endFocusByUser()
+    })
+
+    ctx.current = {
+      map,
+      baseLayer,
+      detailLayer,
+      measure,
+      draw,
+      leg,
+      legTool,
+      modify,
+      translate,
+      updateEditing,
+      focusLeg,
+      unfocusLeg,
+    }
 
     return () => {
       legTool.dispose()
@@ -174,12 +341,23 @@ export function MapView() {
       extent,
       constrainOnlyCenter: true,
       showFullExtent: true,
-      enableRotation: false,
+      // Rotated only by the leg focus (rotate interactions are disabled).
+      constrainRotation: false,
       maxResolution: Math.max(w, h) / 100, // whole page in ~100 px
       minResolution: 0.002, // 500 px per paper mm
     })
     c.map.setView(view)
-    view.fit(extent, { padding: [24, 24, 24, 24] })
+    setCurrentView(view)
+    // Labels are placed in screen space.
+    view.on('change:rotation', () => c.leg.refresh())
+    const restored = pendingViewFor(page)
+    if (restored) {
+      view.setRotation(restored.rotation)
+      view.setResolution(restored.resolution)
+      view.setCenter(restored.center)
+    } else {
+      view.fit(extent, { padding: [24, 24, 24, 24] })
+    }
 
     const base = createPdfBaseSource(page, pageSizeMm, projection)
     c.baseLayer.setSource(base.source)
@@ -217,9 +395,24 @@ export function MapView() {
     if (tool !== 'measure') c.draw.draw.abortDrawing()
     c.draw.draw.setActive(tool === 'measure')
     c.legTool.interaction.setActive(tool === 'leg')
-    c.translate.setActive(tool === 'leg')
-    c.updateModify()
+    c.updateEditing()
   }, [tool])
+
+  // Undo / redo replaces the content: drop any route or measurement being drawn.
+  useEffect(() => {
+    ctx.current?.legTool.cancel()
+    ctx.current?.draw.draw.abortDrawing()
+  }, [historyVersion])
+
+  useEffect(() => {
+    if (legFocused) ctx.current?.focusLeg()
+    else ctx.current?.unfocusLeg()
+  }, [legFocused])
+
+  // Focus needs both controls (e.g. the leg was cleared or undone).
+  useEffect(() => {
+    if (legFocused && (!legStart || !legEnd)) useMapStore.getState().setLegFocused(false)
+  }, [legFocused, legStart, legEnd])
 
   useEffect(() => {
     ctx.current?.leg.sync(controls, legStart, legEnd, routes)

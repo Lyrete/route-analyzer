@@ -66,6 +66,8 @@ export function createPdfBaseSource(
     resolution: region.resolution,
     pixelRatio: 1,
   }))
+  // Cancelled before OL asked for it (e.g. the page or map was replaced): nobody is waiting.
+  image.catch(() => {})
 
   return {
     // A loader without parameters makes the source static: OL loads it once and keeps it.

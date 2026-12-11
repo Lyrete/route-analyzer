@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { compareRoutes, midpoint, routePath, trimLine } from './leg'
+import { compareRoutes, legUpRotation, midpoint, rotatedBounds, rotatePoint, routePath, trimLine } from './leg'
 import { OVERPRINT, symbolOnPage } from './symbols'
 
 const start = [0, 0]
@@ -82,5 +82,37 @@ describe('symbolOnPage', () => {
   it('shrinks on the page when the map is enlarged for print', () => {
     // 1:4000 printed at 1:3000: a 5 mm circle covers 3.75 mm of the PDF page.
     expect(symbolOnPage(5, 4000, 3000)).toBeCloseTo(3.75)
+  })
+})
+
+describe('legUpRotation', () => {
+  // Rotating the map clockwise by r turns vectors on screen by -r (counter-clockwise is positive).
+  const onScreen = (start: number[], end: number[]) => {
+    const r = legUpRotation(start, end)
+    const v = rotatePoint([end[0] - start[0], end[1] - start[1]], -r)
+    return v.map((n) => Math.round(n * 1000) / 1000)
+  }
+
+  it('is zero when the finish is already north of the start', () => {
+    expect(legUpRotation([0, 0], [0, 10])).toBeCloseTo(0)
+  })
+
+  it('turns any leg to point straight up', () => {
+    expect(onScreen([0, 0], [10, 0])).toEqual([0, 10])
+    expect(onScreen([5, 5], [5, -5])).toEqual([0, 10])
+    expect(onScreen([0, 0], [3, 4])).toEqual([0, 5])
+  })
+})
+
+describe('rotatedBounds', () => {
+  it('bounds points after rotation', () => {
+    const b = rotatedBounds(
+      [
+        [0, 0],
+        [10, 0],
+      ],
+      Math.PI / 2,
+    )
+    expect(b.map((n) => Math.round(n))).toEqual([0, 0, 0, 10])
   })
 })

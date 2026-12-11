@@ -5,6 +5,7 @@ import { analyzePage, type PageAnalysis } from '@/pdf/analyzePage'
 import { detectScale, getPageText, type ScaleCandidate } from '@/pdf/detectScale'
 import { loadPdf } from '@/pdf/pdfjs'
 import { pushSnapshot, redo, undo } from './history'
+import { recallScale, rememberScale } from './scaleMemory'
 
 export type Tool = 'pan' | 'measure' | 'leg'
 
@@ -45,6 +46,8 @@ interface MapState {
   analysis: PageAnalysis | null
   /** Scales found on the page or in the file name, best guess first. */
   scaleCandidates: ScaleCandidate[]
+  /** Original scale the user chose for this file before (by file name), if any. */
+  rememberedScale: number | null
   /** Ask the user to confirm the original scale (after opening a file). */
   scalePromptOpen: boolean
   loading: boolean
@@ -150,6 +153,7 @@ export const useMapStore = create<MapState>()((set, get) => {
   pageSizeMm: null,
   analysis: null,
   scaleCandidates: [],
+  rememberedScale: null,
   scalePromptOpen: false,
   loading: false,
   error: null,
@@ -169,7 +173,7 @@ export const useMapStore = create<MapState>()((set, get) => {
         return
       }
       const previous = get().doc
-      set({ doc, fileName: file.name, page: null, pageSizeMm: null, analysis: null, ...EMPTY_PAGE_CONTENT })
+      set({ doc, fileName: file.name, rememberedScale: recallScale(file.name), page: null, pageSizeMm: null, analysis: null, ...EMPTY_PAGE_CONTENT })
       void previous?.loadingTask.destroy()
       await get().setPage(1)
       if (get().doc === doc && get().page) set({ scalePromptOpen: true })
@@ -207,7 +211,11 @@ export const useMapStore = create<MapState>()((set, get) => {
     }
   },
 
-  setOriginalScale: (originalScale) => set({ originalScale }),
+  setOriginalScale: (originalScale) => {
+    const { fileName } = get()
+    if (fileName) rememberScale(fileName, originalScale)
+    set({ originalScale })
+  },
   closeScalePrompt: () => set({ scalePromptOpen: false }),
   setTargetScale: (targetScale) => set({ targetScale }),
   setTool: (tool) => set({ tool }),

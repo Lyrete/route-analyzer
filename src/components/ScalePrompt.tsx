@@ -22,51 +22,73 @@ export function ScalePrompt() {
 
 function ScalePromptDialog() {
   const candidates = useMapStore((s) => s.scaleCandidates)
+  const remembered = useMapStore((s) => s.rememberedScale)
   const originalScale = useMapStore((s) => s.originalScale)
   const setOriginalScale = useMapStore((s) => s.setOriginalScale)
   const close = useMapStore((s) => s.closeScalePrompt)
 
+  // A scale found on the map wins; otherwise the one chosen for this map last time.
   const best = candidates[0]
-  const [scale, setScale] = useState(best?.scale ?? originalScale)
+  const initial = best?.scale ?? remembered ?? originalScale
+  const [scale, setScale] = useState(initial)
   // Bumped when a suggestion is picked, so the field resets its custom-input state.
   const [fieldKey, setFieldKey] = useState(0)
+
+  const options = candidates.map((c) => ({ scale: c.scale, lastUsed: false }))
+  if (remembered != null && !candidates.some((c) => c.scale === remembered)) {
+    options.push({ scale: remembered, lastUsed: true })
+  }
 
   const confirm = () => {
     setOriginalScale(scale)
     close()
   }
+  const keep = () => {
+    // Keeping is a choice too: remember it for this map.
+    setOriginalScale(originalScale)
+    close()
+  }
 
+  const lastTime = remembered != null ? `You used ${formatScale(remembered)} for this map last time.` : null
+  const check = 'Check that this is the scale the PDF is at when printed at 100 %.'
   let description: string
   if (!best) {
-    description = "No scale was found on the map. Choose the scale the PDF is at when printed at 100 %."
-  } else if (best.source === 'text') {
-    description = `Found “${best.match}” on the map. Check that this is the scale the PDF is at when printed at 100 %.`
+    description = lastTime
+      ? `${lastTime} ${check}`
+      : 'No scale was found on the map. Choose the scale the PDF is at when printed at 100 %.'
   } else {
-    description = `The file name suggests ${formatScale(best.scale)}. Check that this is the scale the PDF is at when printed at 100 %.`
+    const found =
+      best.source === 'text'
+        ? `Found “${best.match}” on the map.`
+        : `The file name suggests ${formatScale(best.scale)}.`
+    description = [found, remembered != null && remembered !== best.scale ? lastTime : null, check]
+      .filter(Boolean)
+      .join(' ')
   }
 
   return (
     <Dialog open onOpenChange={(o) => !o && close()}>
       <DialogContent className="sm:max-w-sm">
         <DialogHeader>
-          <DialogTitle>{best ? 'Confirm map scale' : 'Choose map scale'}</DialogTitle>
+          <DialogTitle>{best || remembered != null ? 'Confirm map scale' : 'Choose map scale'}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
 
-        {candidates.length > 1 && (
+        {(options.length > 1 || options.some((o) => o.scale !== initial)) && (
           <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-            Also found:
-            {candidates.map((c) => (
+            Suggestions:
+            {options.map((o) => (
               <Button
-                key={c.scale}
+                key={o.scale}
                 size="xs"
-                variant={c.scale === scale ? 'secondary' : 'outline'}
+                variant={o.scale === scale ? 'secondary' : 'outline'}
                 onClick={() => {
-                  setScale(c.scale)
+                  setScale(o.scale)
                   setFieldKey((k) => k + 1)
                 }}
               >
-                {formatScale(c.scale)}
+                {formatScale(o.scale)}
+                {o.lastUsed && ' (last used)'}
               </Button>
             ))}
           </div>
@@ -82,7 +104,7 @@ function ScalePromptDialog() {
 
         <DialogFooter>
           {scale !== originalScale && (
-            <Button variant="outline" onClick={close}>
+            <Button variant="outline" onClick={keep}>
               Keep {formatScale(originalScale)}
             </Button>
           )}

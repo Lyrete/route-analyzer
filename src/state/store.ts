@@ -5,7 +5,7 @@ import { analyzePage, type PageAnalysis } from '@/pdf/analyzePage'
 import { detectScale, getPageText, type ScaleCandidate } from '@/pdf/detectScale'
 import { loadPdf } from '@/pdf/pdfjs'
 import { pushSnapshot, redo, undo } from './history'
-import { recallScale, rememberScale } from './scaleMemory'
+import { mapKey, recallScale, rememberScale } from './scaleMemory'
 
 export type Tool = 'pan' | 'measure' | 'leg'
 
@@ -46,7 +46,9 @@ interface MapState {
   analysis: PageAnalysis | null
   /** Scales found on the page or in the file name, best guess first. */
   scaleCandidates: ScaleCandidate[]
-  /** Original scale the user chose for this file before (by file name), if any. */
+  /** Identity of the open map for remembering its scale (PDF fingerprint, or file name). */
+  mapKey: string | null
+  /** Original scale the user chose for this map before, if any. */
   rememberedScale: number | null
   /** Ask the user to confirm the original scale (after opening a file). */
   scalePromptOpen: boolean
@@ -153,6 +155,7 @@ export const useMapStore = create<MapState>()((set, get) => {
   pageSizeMm: null,
   analysis: null,
   scaleCandidates: [],
+  mapKey: null,
   rememberedScale: null,
   scalePromptOpen: false,
   loading: false,
@@ -173,7 +176,8 @@ export const useMapStore = create<MapState>()((set, get) => {
         return
       }
       const previous = get().doc
-      set({ doc, fileName: file.name, rememberedScale: recallScale(file.name), page: null, pageSizeMm: null, analysis: null, ...EMPTY_PAGE_CONTENT })
+      const key = mapKey(doc.fingerprints[0], file.name)
+      set({ doc, fileName: file.name, mapKey: key, rememberedScale: recallScale(key), page: null, pageSizeMm: null, analysis: null, ...EMPTY_PAGE_CONTENT })
       void previous?.loadingTask.destroy()
       await get().setPage(1)
       if (get().doc === doc && get().page) set({ scalePromptOpen: true })
@@ -212,8 +216,8 @@ export const useMapStore = create<MapState>()((set, get) => {
   },
 
   setOriginalScale: (originalScale) => {
-    const { fileName } = get()
-    if (fileName) rememberScale(fileName, originalScale)
+    const { mapKey: key, fileName } = get()
+    if (key) rememberScale(key, originalScale, fileName ?? undefined)
     set({ originalScale })
   },
   closeScalePrompt: () => set({ scalePromptOpen: false }),

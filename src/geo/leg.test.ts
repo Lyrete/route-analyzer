@@ -1,0 +1,86 @@
+import { describe, expect, it } from 'vitest'
+import { compareRoutes, midpoint, routePath, trimLine } from './leg'
+import { OVERPRINT, symbolOnPage } from './symbols'
+
+const start = [0, 0]
+const end = [100, 0]
+
+describe('routePath', () => {
+  it('puts the controls around the waypoints', () => {
+    expect(routePath(start, [[50, 50]], end)).toEqual([start, [50, 50], end])
+  })
+})
+
+describe('compareRoutes', () => {
+  it('compares route lengths at the map scale', () => {
+    const result = compareRoutes(
+      [
+        { id: 'straight', waypoints: [] },
+        { id: 'detour', waypoints: [[50, 50]] },
+      ],
+      start,
+      end,
+      4000,
+    )
+    expect(result.straight).toBe(400)
+    expect(result.shortestId).toBe('straight')
+    const [a, b] = result.routes
+    expect(a).toMatchObject({ length: 400, diff: 0, diffRatio: 0, overStraight: 0 })
+    expect(b.length).toBeCloseTo(565.69, 1)
+    expect(b.diff).toBeCloseTo(165.69, 1)
+    expect(b.diffRatio).toBeCloseTo(0.4142, 3)
+    expect(b.overStraight).toBeCloseTo(0.4142, 3)
+  })
+
+  it('handles no routes', () => {
+    expect(compareRoutes([], start, end, 4000)).toEqual({ straight: 400, shortestId: null, routes: [] })
+  })
+})
+
+describe('trimLine', () => {
+  it('cuts both ends of a straight line', () => {
+    expect(trimLine([start, end], 2.5, 2.5)).toEqual([
+      [2.5, 0],
+      [97.5, 0],
+    ])
+  })
+
+  it('cuts along a polyline across vertices', () => {
+    const line = [
+      [0, 0],
+      [2, 0],
+      [2, 10],
+    ]
+    expect(trimLine(line, 3, 1)).toEqual([
+      [2, 1],
+      [2, 9],
+    ])
+  })
+
+  it('returns nothing when the circles overlap', () => {
+    expect(trimLine([start, [4, 0]], 2.5, 2.5)).toEqual([])
+  })
+})
+
+describe('midpoint', () => {
+  it('finds the halfway point along a polyline', () => {
+    expect(
+      midpoint([
+        [0, 0],
+        [10, 0],
+        [10, 10],
+      ]),
+    ).toEqual([10, 0])
+  })
+})
+
+describe('symbolOnPage', () => {
+  it('keeps print size at the original scale', () => {
+    expect(symbolOnPage(OVERPRINT.controlDiameter, 4000, 4000)).toBe(5)
+  })
+
+  it('shrinks on the page when the map is enlarged for print', () => {
+    // 1:4000 printed at 1:3000: a 5 mm circle covers 3.75 mm of the PDF page.
+    expect(symbolOnPage(5, 4000, 3000)).toBeCloseTo(3.75)
+  })
+})

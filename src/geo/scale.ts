@@ -2,10 +2,37 @@
 
 export const MM_PER_PT = 25.4 / 72
 
-/** Common orienteering map scales (denominators). */
-export const SCALE_PRESETS = [3000, 4000, 5000, 7500, 10000, 15000] as const
+/**
+ * Common orienteering map scales (denominators), named by typical use (ISSprOM 2019,
+ * ISOM 2017). An `as const` object rather than an enum: `erasableSyntaxOnly` rules enums out.
+ */
+export const MapScale = {
+  /** ISSprOM sprint maps. */
+  Sprint: 4000,
+  /** Sprint enlargement (allowed by ISSprOM). */
+  SprintLarge: 3000,
+  /** Park and school maps. */
+  Park: 5000,
+  /** Forest enlargement (e.g. older age classes). */
+  ForestLarge: 7500,
+  /** ISOM middle distance. */
+  Middle: 10000,
+  /** ISOM standard forest scale. */
+  Forest: 15000,
+} as const
+export type MapScale = (typeof MapScale)[keyof typeof MapScale]
 
-export const DEFAULT_SCALE = 4000
+/** Scales offered in the scale pickers, largest map first. */
+export const SCALE_PRESETS = [
+  MapScale.SprintLarge,
+  MapScale.Sprint,
+  MapScale.Park,
+  MapScale.ForestLarge,
+  MapScale.Middle,
+  MapScale.Forest,
+] as const satisfies readonly MapScale[]
+
+export const DEFAULT_SCALE: number = MapScale.Sprint
 
 /** Paper millimetres at `scale` → metres on the ground. */
 export function mmToGround(mm: number, scale: number): number {

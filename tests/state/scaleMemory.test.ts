@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { mapKey, recallScale, rememberScale } from '@/state/scaleMemory'
+import { MapScale } from '@/geo/scale'
 
 function memoryStorage() {
   const data = new Map<string, string>()
@@ -19,9 +20,9 @@ describe('mapKey', () => {
 describe('scale memory', () => {
   it('recalls by map identity, not by file name', () => {
     const storage = memoryStorage()
-    rememberScale(mapKey('abc', 'sprint.pdf'), 5000, 'sprint.pdf', storage)
+    rememberScale(mapKey('abc', 'sprint.pdf'), MapScale.Park, 'sprint.pdf', storage)
     // Renamed copy: same PDF ID.
-    expect(recallScale(mapKey('abc', 'copy of sprint.pdf'), storage)).toBe(5000)
+    expect(recallScale(mapKey('abc', 'copy of sprint.pdf'), storage)).toBe(MapScale.Park)
     // Another PDF that reuses the name.
     expect(recallScale(mapKey('def', 'sprint.pdf'), storage)).toBeNull()
   })
@@ -47,7 +48,7 @@ describe('scale memory', () => {
       },
     }
     expect(recallScale('id:a', broken)).toBeNull()
-    expect(() => rememberScale('id:a', 4000, undefined, broken)).not.toThrow()
+    expect(() => rememberScale('id:a', MapScale.Sprint, undefined, broken)).not.toThrow()
   })
 
   it('keeps the 100 most recently used maps', () => {
@@ -55,11 +56,11 @@ describe('scale memory', () => {
     vi.useFakeTimers()
     for (let i = 0; i < 101; i++) {
       vi.setSystemTime(1000 + i)
-      rememberScale(`id:${i}`, 4000, undefined, storage)
+      rememberScale(`id:${i}`, MapScale.Sprint, undefined, storage)
     }
     vi.useRealTimers()
     expect(recallScale('id:0', storage)).toBeNull()
-    expect(recallScale('id:1', storage)).toBe(4000)
-    expect(recallScale('id:100', storage)).toBe(4000)
+    expect(recallScale('id:1', storage)).toBe(MapScale.Sprint)
+    expect(recallScale('id:100', storage)).toBe(MapScale.Sprint)
   })
 })

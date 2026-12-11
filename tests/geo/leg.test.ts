@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { compareRoutes, legUpRotation, midpoint, rotatedBounds, rotatePoint, routePath, trimLine } from '@/geo/leg'
 import { OVERPRINT, symbolOnPage } from '@/geo/symbols'
+import { MapScale } from '@/geo/scale'
 
 const start = [0, 0]
 const end = [100, 0]
@@ -20,7 +21,7 @@ describe('compareRoutes', () => {
       ],
       start,
       end,
-      4000,
+      MapScale.Sprint,
     )
     expect(result.straight).toBe(400)
     expect(result.shortestId).toBe('straight')
@@ -33,7 +34,7 @@ describe('compareRoutes', () => {
   })
 
   it('handles no routes', () => {
-    expect(compareRoutes([], start, end, 4000)).toEqual({ straight: 400, shortestId: null, routes: [] })
+    expect(compareRoutes([], start, end, MapScale.Sprint)).toEqual({ straight: 400, shortestId: null, routes: [] })
   })
 })
 
@@ -76,12 +77,12 @@ describe('midpoint', () => {
 
 describe('symbolOnPage', () => {
   it('keeps print size at the original scale', () => {
-    expect(symbolOnPage(OVERPRINT.controlDiameter, 4000, 4000)).toBe(5)
+    expect(symbolOnPage(OVERPRINT.controlDiameter, MapScale.Sprint, MapScale.Sprint)).toBe(5)
   })
 
   it('shrinks on the page when the map is enlarged for print', () => {
     // 1:4000 printed at 1:3000: a 5 mm circle covers 3.75 mm of the PDF page.
-    expect(symbolOnPage(5, 4000, 3000)).toBeCloseTo(3.75)
+    expect(symbolOnPage(5, MapScale.Sprint, MapScale.SprintLarge)).toBeCloseTo(3.75)
   })
 })
 

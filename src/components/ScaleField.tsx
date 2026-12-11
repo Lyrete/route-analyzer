@@ -2,7 +2,7 @@ import { useId, useState } from 'react'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { formatScale, SCALE_PRESETS } from '@/geo/scale'
+import { DEFAULT_SCALE, formatScale, SCALE_PRESETS } from '@/geo/scale'
 
 const SAME = 'same'
 const CUSTOM = 'custom'
@@ -70,7 +70,7 @@ export function ScaleField({ label, help, value, onChange, sameLabel }: ScaleFie
             <Input
               inputMode="numeric"
               value={draft}
-              placeholder="4000"
+              placeholder={String(DEFAULT_SCALE)}
               aria-label={`${label} denominator`}
               onChange={(e) => setDraft(e.target.value)}
               onBlur={commitDraft}

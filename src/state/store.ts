@@ -7,7 +7,7 @@ import { loadPdf } from '@/pdf/pdfjs'
 import { pushSnapshot, redo, undo } from './history'
 import { mapKey, recallScale, rememberScale } from './scaleMemory'
 
-export type Tool = 'pan' | 'measure' | 'leg'
+export type Tool = 'pan' | 'measure' | 'course' | 'leg'
 
 /** `opening`: loading the PDF; `analysing`: vector/raster check and scale detection. */
 export type LoadingStage = 'opening' | 'analysing'
@@ -26,10 +26,22 @@ export interface Control {
 
 export type LegRole = 'start' | 'end'
 
+/** A standalone leg for trying things out, separate from the course. */
+export interface FreeLeg {
+  start: Control | null
+  end: Control | null
+}
+
+/** The leg shown in the leg tool: the free leg, or two consecutive course controls. */
+export type LegSelection = { kind: 'free' } | { kind: 'course'; startId: string; endId: string }
+
 export interface Route {
   id: string
   name: string
   color: string
+  /** Controls of the leg the route belongs to (course or free leg controls). */
+  fromId: string
+  toId: string
   /** Points between the start and end control, in page millimetres. */
   waypoints: number[][]
 }
@@ -72,9 +84,11 @@ interface MapState {
   tool: Tool
   measurements: Measurement[]
 
-  /** All controls on the map (a single leg for now; a course later). */
+  /** The course in order: start, numbered controls, finish (the last one). */
   controls: Control[]
-  leg: { startId: string | null; endId: string | null }
+  freeLeg: FreeLeg
+  selectedLeg: LegSelection
+  /** Routes of every leg; each names its leg's controls. */
   routes: Route[]
   hoveredRouteId: string | null
 
@@ -98,10 +112,17 @@ interface MapState {
   removeMeasurement: (id: string) => void
   clearMeasurements: () => void
 
-  /** Places (or replaces) the leg's start or end control. */
+  /** Adds a control to the end of the course. */
+  appendControl: (coord: number[]) => void
+  /** Removes a course control and the routes of its legs. */
+  removeControl: (id: string) => void
+  clearCourse: () => void
+  selectLeg: (selection: LegSelection) => void
+  /** Places (or replaces) the free leg's start or end control. */
   placeLegControl: (role: LegRole, coord: number[]) => void
   /** `record: false` for continuous changes after a `checkpoint()` (e.g. while dragging). */
   moveControl: (id: string, coord: number[], opts?: EditOptions) => void
+  /** Removes the selected leg's routes (and the free leg's controls). */
   clearLeg: () => void
   addRoute: (waypoints: number[][]) => void
   updateRouteWaypoints: (id: string, waypoints: number[][]) => void
@@ -123,23 +144,28 @@ interface EditOptions {
 /** The editable content covered by undo/redo. */
 export interface EditSnapshot {
   controls: Control[]
-  leg: { startId: string | null; endId: string | null }
+  freeLeg: FreeLeg
+  selectedLeg: LegSelection
   routes: Route[]
   measurements: Measurement[]
 }
 
 const snapshotOf = (s: MapState): EditSnapshot => ({
   controls: s.controls,
-  leg: s.leg,
+  freeLeg: s.freeLeg,
+  selectedLeg: s.selectedLeg,
   routes: s.routes,
   measurements: s.measurements,
 })
+
+const FREE: LegSelection = { kind: 'free' }
 
 /** Cleared whenever a different page is shown. */
 const EMPTY_PAGE_CONTENT = {
   measurements: [],
   controls: [],
-  leg: { startId: null, endId: null },
+  freeLeg: { start: null, end: null } as FreeLeg,
+  selectedLeg: FREE as LegSelection,
   routes: [],
   hoveredRouteId: null,
   past: [],
@@ -244,27 +270,75 @@ export const useMapStore = create<MapState>()((set, get) => {
   removeMeasurement: (id) => edit((s) => ({ measurements: s.measurements.filter((m) => m.id !== id) })),
   clearMeasurements: () => edit(() => ({ measurements: [] })),
 
+  appendControl: (coord) =>
+    edit((s) => {
+      const controls = [...s.controls, { id: crypto.randomUUID(), coord }]
+      // Building a course while the free leg is unused: show its first leg in the leg tool.
+      const selectFirst = s.selectedLeg.kind === 'free' && !s.freeLeg.start && controls.length === 2
+      return {
+        controls,
+        selectedLeg: selectFirst ? { kind: 'course', startId: controls[0].id, endId: controls[1].id } : s.selectedLeg,
+      }
+    }),
+  removeControl: (id) =>
+    edit((s) => {
+      const controls = s.controls.filter((c) => c.id !== id)
+      const sel = s.selectedLeg
+      let selectedLeg = sel
+      if (sel.kind === 'course' && (sel.startId === id || sel.endId === id)) {
+        selectedLeg = controls.length >= 2 ? { kind: 'course', startId: controls[0].id, endId: controls[1].id } : FREE
+      }
+      return {
+        controls,
+        selectedLeg,
+        routes: s.routes.filter((r) => r.fromId !== id && r.toId !== id),
+        hoveredRouteId: null,
+      }
+    }),
+  clearCourse: () =>
+    edit((s) => {
+      const ids = new Set(s.controls.map((c) => c.id))
+      return {
+        controls: [],
+        selectedLeg: FREE,
+        routes: s.routes.filter((r) => !ids.has(r.fromId) && !ids.has(r.toId)),
+        hoveredRouteId: null,
+      }
+    }),
+  // Not an undo step of its own (undo restores the selection along with the content).
+  selectLeg: (selectedLeg) => set({ selectedLeg, hoveredRouteId: null }),
   placeLegControl: (role, coord) =>
     edit((s) => {
-      const key = role === 'start' ? 'startId' : 'endId'
-      const existing = s.leg[key]
-      if (existing) {
-        return { controls: s.controls.map((c) => (c.id === existing ? { ...c, coord } : c)) }
-      }
-      const control = { id: crypto.randomUUID(), coord }
-      return { controls: [...s.controls, control], leg: { ...s.leg, [key]: control.id } }
+      const existing = s.freeLeg[role]
+      const control = existing ? { ...existing, coord } : { id: crypto.randomUUID(), coord }
+      return { freeLeg: { ...s.freeLeg, [role]: control } }
     }),
   moveControl: (id, coord, opts) =>
-    edit((s) => ({ controls: s.controls.map((c) => (c.id === id ? { ...c, coord } : c)) }), opts?.record),
+    edit((s) => {
+      const move = (c: Control | null) => (c?.id === id ? { ...c, coord } : c)
+      const freeLeg = s.freeLeg.start?.id === id || s.freeLeg.end?.id === id
+        ? { start: move(s.freeLeg.start), end: move(s.freeLeg.end) }
+        : s.freeLeg
+      return { controls: s.controls.map((c) => (c.id === id ? { ...c, coord } : c)), freeLeg }
+    }, opts?.record),
   clearLeg: () =>
-    edit(() => ({ controls: [], leg: { startId: null, endId: null }, routes: [], hoveredRouteId: null })),
+    edit((s) => {
+      const ids = selectLegIds(s)
+      const routes = ids ? s.routes.filter((r) => !isLegRoute(r, ids)) : s.routes
+      const free = s.selectedLeg.kind === 'free'
+      return { routes, hoveredRouteId: null, ...(free ? { freeLeg: { start: null, end: null } } : {}) }
+    }),
   addRoute: (waypoints) =>
     edit((s) => {
-      const names = new Set(s.routes.map((r) => r.name))
-      const letter = [...LETTERS].find((l) => !names.has(`Route ${l}`)) ?? String(s.routes.length + 1)
-      const used = new Set(s.routes.map((r) => r.color))
-      const color = ROUTE_COLORS.find((c) => !used.has(c)) ?? ROUTE_COLORS[s.routes.length % ROUTE_COLORS.length]
-      return { routes: [...s.routes, { id: crypto.randomUUID(), name: `Route ${letter}`, color, waypoints }] }
+      const ids = selectLegIds(s)
+      if (!ids) return {}
+      const legRoutes = s.routes.filter((r) => isLegRoute(r, ids))
+      const names = new Set(legRoutes.map((r) => r.name))
+      const letter = [...LETTERS].find((l) => !names.has(`Route ${l}`)) ?? String(legRoutes.length + 1)
+      const used = new Set(legRoutes.map((r) => r.color))
+      const color = ROUTE_COLORS.find((c) => !used.has(c)) ?? ROUTE_COLORS[legRoutes.length % ROUTE_COLORS.length]
+      const route = { id: crypto.randomUUID(), name: `Route ${letter}`, color, fromId: ids.startId, toId: ids.endId, waypoints }
+      return { routes: [...s.routes, route] }
     }),
   updateRouteWaypoints: (id, waypoints) =>
     edit((s) => ({ routes: s.routes.map((r) => (r.id === id ? { ...r, waypoints } : r)) })),
@@ -299,9 +373,35 @@ export const useMapStore = create<MapState>()((set, get) => {
 /** Effective working scale (target, or original when no target is set). */
 export const selectTargetScale = (s: MapState) => s.targetScale ?? s.originalScale
 
-/** Centre of the leg's start control, or null. */
-export const selectLegStart = (s: MapState) => s.controls.find((c) => c.id === s.leg.startId)?.coord ?? null
-/** Centre of the leg's end control, or null. */
-export const selectLegEnd = (s: MapState) => s.controls.find((c) => c.id === s.leg.endId)?.coord ?? null
+type LegContent = Pick<MapState, 'controls' | 'freeLeg' | 'selectedLeg'>
+
+/** Control ids of the selected leg, once it has both controls. */
+export function selectLegIds(s: LegContent): { startId: string; endId: string } | null {
+  const sel = s.selectedLeg
+  if (sel.kind === 'course') return { startId: sel.startId, endId: sel.endId }
+  const { start, end } = s.freeLeg
+  return start && end ? { startId: start.id, endId: end.id } : null
+}
+
+const legControl = (s: LegContent, role: LegRole) => {
+  const sel = s.selectedLeg
+  if (sel.kind === 'free') return s.freeLeg[role]
+  const id = role === 'start' ? sel.startId : sel.endId
+  return s.controls.find((c) => c.id === id) ?? null
+}
+
+/** Centre of the selected leg's start control, or null. */
+export const selectLegStart = (s: LegContent) => legControl(s, 'start')?.coord ?? null
+/** Centre of the selected leg's end control, or null. */
+export const selectLegEnd = (s: LegContent) => legControl(s, 'end')?.coord ?? null
+
+export const isLegRoute = (r: Route, ids: { startId: string; endId: string }) =>
+  r.fromId === ids.startId && r.toId === ids.endId
+
+/** Routes of the selected leg. Returns a new array: use with `useMemo`, not as a store selector. */
+export function legRoutes(s: LegContent & Pick<MapState, 'routes'>): Route[] {
+  const ids = selectLegIds(s)
+  return ids ? s.routes.filter((r) => isLegRoute(r, ids)) : []
+}
 
 export type { MapState }

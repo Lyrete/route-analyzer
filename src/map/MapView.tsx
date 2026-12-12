@@ -11,11 +11,22 @@ import type Point from 'ol/geom/Point.js'
 import ImageLayer from 'ol/layer/Image.js'
 import Projection from 'ol/proj/Projection.js'
 import type ImageSource from 'ol/source/Image.js'
-import { useEffect, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
+import { controlKind } from '@/geo/course'
 import { legUpRotation, rotatedBounds, rotatePoint, routePath } from '@/geo/leg'
 import { formatDistance, lineLength, mmToGround } from '@/geo/scale'
-import { selectLegEnd, selectLegStart, selectTargetScale, useMapStore } from '@/state/store'
-import { createLegLayers, type LegStyleContext, overprintSizes, routePointStyle } from './legLayers'
+import {
+  type LegRole,
+  legRoutes,
+  type MapState,
+  selectLegEnd,
+  selectLegIds,
+  selectLegStart,
+  selectTargetScale,
+  useMapStore,
+} from '@/state/store'
+import { createCourseTool } from './courseTool'
+import { createLegLayers, type LegStyleContext, overprintSizes, routePointStyle, type SymbolKind, symbolRadius } from './legLayers'
 import { createLegTool } from './legTool'
 import { createMeasureDraw, createMeasureLayer, type FormatLength } from './measure'
 import { createPdfBaseSource, createPdfDetailSource } from './pdfImageSource'
@@ -36,7 +47,22 @@ const legStyleContext: LegStyleContext = {
   hoveredRouteId: () => store().hoveredRouteId,
   hoveredControlId: () => hover.controlId,
   rotation: () => getCurrentView()?.getRotation() ?? 0,
+  // In the leg tool the course is faded apart from the selected leg (all of it for the free leg).
+  highlightLeg: () => (store().tool === 'leg' ? (selectLegIds(store()) ?? NO_LEG) : null),
 }
+
+const NO_LEG = { startId: '', endId: '' }
+
+/** Symbol of the selected leg's start or end control. */
+function legSymbolKind(s: MapState, role: LegRole): SymbolKind {
+  const sel = s.selectedLeg
+  if (sel.kind === 'free') return 'free'
+  const index = s.controls.findIndex((c) => c.id === (role === 'start' ? sel.startId : sel.endId))
+  return controlKind(index, s.controls.length)
+}
+
+/** Every control on the map: the course and the free leg. */
+const allControls = (s: MapState) => [...s.controls, s.freeLeg.start, s.freeLeg.end].filter((c) => !!c)
 
 /** Screen padding (px) around the leg when it is focused. */
 const FOCUS_PADDING = 48
@@ -75,6 +101,7 @@ export function MapView() {
     draw: ReturnType<typeof createMeasureDraw>
     leg: ReturnType<typeof createLegLayers>
     legTool: ReturnType<typeof createLegTool>
+    courseTool: ReturnType<typeof createCourseTool>
     modify: Modify
     translate: Translate
     updateEditing: () => void
@@ -90,9 +117,15 @@ export function MapView() {
   const analysis = useMapStore((s) => s.analysis)
   const targetScale = useMapStore(selectTargetScale)
   const controls = useMapStore((s) => s.controls)
+  const freeLeg = useMapStore((s) => s.freeLeg)
+  const selectedLeg = useMapStore((s) => s.selectedLeg)
   const legStart = useMapStore(selectLegStart)
   const legEnd = useMapStore(selectLegEnd)
-  const routes = useMapStore((s) => s.routes)
+  const allRoutes = useMapStore((s) => s.routes)
+  const routes = useMemo(
+    () => legRoutes({ controls, freeLeg, selectedLeg, routes: allRoutes }),
+    [controls, freeLeg, selectedLeg, allRoutes],
+  )
   const hoveredRouteId = useMapStore((s) => s.hoveredRouteId)
   const historyVersion = useMapStore((s) => s.historyVersion)
   const legFocused = useMapStore((s) => s.legFocused)
@@ -121,7 +154,7 @@ export function MapView() {
       style: (feature) => {
         const at = (feature.getGeometry() as Point).getCoordinates()
         const { radius } = overprintSizes(legStyleContext)
-        const onControl = store().controls.some((c) => Math.hypot(c.coord[0] - at[0], c.coord[1] - at[1]) <= radius)
+        const onControl = allControls(store()).some((c) => Math.hypot(c.coord[0] - at[0], c.coord[1] - at[1]) <= radius)
         if (onControl) return undefined
         const route = (feature.get('features') as FeatureLike[] | undefined)?.[0]
         const color = (route?.get('color') as string | undefined) ?? '#0f172a'
@@ -170,18 +203,20 @@ export function MapView() {
       if (hover.controlId === id) return
       hover.controlId = id
       leg.controlLayer.changed()
+      courseTool.refresh()
     }
 
     // Route editing is only active when it can't leave a stale vertex marker behind:
     // in the leg tool, not while drawing, and with the pointer on the map (deactivating
     // Modify removes its marker). After a route is drawn it waits for the next move.
-    // Controls can be dragged whenever no route is being drawn.
+    // Controls can be dragged in the course tool, and in the leg tool when no route is being drawn.
     const updateEditing = () => {
-      const legTool = store().tool === 'leg'
+      const { tool } = store()
+      const legTool = tool === 'leg'
       const active = legTool && !legDrawing && movedSinceDraw && (pointer?.isOnMap() ?? false)
       if (modify.getActive() !== active) modify.setActive(active)
       if (!active) setMapHoveredRoute(null)
-      const canMove = legTool && !legDrawing
+      const canMove = tool === 'course' || (legTool && !legDrawing)
       if (translate.getActive() !== canMove) translate.setActive(canMove)
       if (!canMove || !(pointer?.isOnMap() ?? false)) setHoveredControl(null)
     }
@@ -190,6 +225,7 @@ export function MapView() {
       ...legStyleContext,
       getStart: () => selectLegStart(store()),
       getEnd: () => selectLegEnd(store()),
+      getRadius: (role) => symbolRadius(legSymbolKind(store(), role), overprintSizes(legStyleContext)),
       placeStart: (coord) => store().placeLegControl('start', coord),
       placeEnd: (coord) => store().placeLegControl('end', coord),
       addRoute: (waypoints) => store().addRoute(waypoints),
@@ -200,20 +236,28 @@ export function MapView() {
         updateEditing()
       },
     })
-    for (const tool of [legTool.interaction, modify, translate]) tool.setActive(false)
+    const courseTool = createCourseTool({
+      ...legStyleContext,
+      getCourse: () => store().controls.map((c) => c.coord),
+      appendControl: (coord) => store().appendControl(coord),
+      isOverControl: () => hover.controlId !== null,
+      isPointerOnMap: () => pointer?.isOnMap() ?? false,
+    })
+    for (const tool of [legTool.interaction, courseTool.interaction, modify, translate]) tool.setActive(false)
 
-    for (const layer of [baseLayer, detailLayer, ...leg.layers, measure.layer, legTool.previewLayer]) {
-      map.addLayer(layer)
-    }
+    const layers = [baseLayer, detailLayer, ...leg.layers, measure.layer, legTool.previewLayer, courseTool.previewLayer]
+    for (const layer of layers) map.addLayer(layer)
     // Later interactions see events first: dragging a control beats editing a route.
     map.addInteraction(draw.draw)
     map.addInteraction(legTool.interaction)
+    map.addInteraction(courseTool.interaction)
     map.addInteraction(modify)
     map.addInteraction(translate)
 
     pointer = trackPointerOnMap(map, () => {
       draw.refresh()
       legTool.refresh()
+      courseTool.refresh()
       updateEditing()
       if (!pointer?.isOnMap()) setMapHoveredRoute(null)
     })
@@ -257,7 +301,7 @@ export function MapView() {
       const end = selectLegEnd(s)
       if (!start || !end || !size || !view.getCenter()) return endFocusByUser()
       const rotation = legUpRotation(start, end)
-      const points = [start, end, ...s.routes.flatMap((r) => routePath(start, r.waypoints, end))]
+      const points = [start, end, ...legRoutes(s).flatMap((r) => routePath(start, r.waypoints, end))]
       // Bounds on screen axes: the view rotation turns map vectors by -rotation on screen.
       const [minX, minY, maxX, maxY] = rotatedBounds(points, -rotation)
       const { radius } = overprintSizes(legStyleContext)
@@ -308,6 +352,7 @@ export function MapView() {
       draw,
       leg,
       legTool,
+      courseTool,
       modify,
       translate,
       updateEditing,
@@ -402,6 +447,7 @@ export function MapView() {
     if (tool !== 'measure') c.draw.draw.abortDrawing()
     c.draw.draw.setActive(tool === 'measure')
     c.legTool.interaction.setActive(tool === 'leg')
+    c.courseTool.interaction.setActive(tool === 'course')
     c.updateEditing()
   }, [tool])
 
@@ -421,10 +467,29 @@ export function MapView() {
     if (legFocused && (!legStart || !legEnd)) useMapStore.getState().setLegFocused(false)
   }, [legFocused, legStart, legEnd])
 
+  // Another leg chosen: drop a route being drawn, and keep a focused view on the new leg.
   useEffect(() => {
-    ctx.current?.leg.sync(controls, legStart, legEnd, routes)
-    ctx.current?.legTool.refresh()
-  }, [controls, legStart, legEnd, routes])
+    ctx.current?.legTool.cancel()
+    if (store().legFocused) ctx.current?.focusLeg()
+  }, [selectedLeg])
+
+  useEffect(() => {
+    const c = ctx.current
+    if (!c) return
+    const n = controls.length
+    const showFree = tool === 'leg' && selectedLeg.kind === 'free'
+    c.leg.sync({
+      course: controls.map((ctrl, i) => ({ ...ctrl, kind: controlKind(i, n) })),
+      freeControls: showFree ? [freeLeg.start, freeLeg.end].filter((x) => !!x) : [],
+      start: legStart,
+      end: legEnd,
+      routes,
+    })
+    // Fading depends on the tool and the selected leg.
+    c.leg.refresh()
+    c.legTool.refresh()
+    c.courseTool.refresh()
+  }, [controls, freeLeg, selectedLeg, tool, legStart, legEnd, routes])
 
   // Symbol sizes and labels depend on the scales; the hovered route is highlighted.
   useEffect(() => {
@@ -446,7 +511,7 @@ export function MapView() {
       ref={containerRef}
       // OL's zoom / rotate buttons only make sense with a map open.
       className={page ? 'h-full w-full' : 'h-full w-full [&_.ol-control]:hidden'}
-      style={{ cursor: tool === 'measure' || tool === 'leg' ? 'crosshair' : undefined }}
+      style={{ cursor: tool === 'pan' ? undefined : 'crosshair' }}
     />
   )
 }

@@ -3,7 +3,7 @@
  * page loads, so a full refresh (or a hot reload that falls back to one) doesn't lose test legs.
  */
 import { NEXT_PAGE, onViewChanged, setPendingView, snapshotCurrentView, type ViewSnapshot } from '@/map/viewHandoff'
-import { type EditSnapshot, type MapState, type Tool, useMapStore } from '@/state/store'
+import { type Control, type EditSnapshot, type MapState, type Route, type Tool, useMapStore } from '@/state/store'
 
 const DB = 'route-analyzer-dev'
 const STORE = 'state'
@@ -54,7 +54,13 @@ function sessionOf(s: MapState): Session | null {
     originalScale: s.originalScale,
     targetScale: s.targetScale,
     tool: s.tool,
-    content: { controls: s.controls, leg: s.leg, routes: s.routes, measurements: s.measurements },
+    content: {
+      controls: s.controls,
+      freeLeg: s.freeLeg,
+      selectedLeg: s.selectedLeg,
+      routes: s.routes,
+      measurements: s.measurements,
+    },
     past: s.past,
     future: s.future,
     view: snapshotCurrentView(),
@@ -69,16 +75,47 @@ const WATCHED = [
   'targetScale',
   'tool',
   'controls',
-  'leg',
+  'freeLeg',
+  'selectedLeg',
   'routes',
   'measurements',
   'past',
   'future',
 ] as const satisfies (keyof MapState)[]
 
+/** Sessions saved before courses: one leg (`controls` + `leg`), routes without leg ids. */
+interface LegacyContent {
+  controls: Control[]
+  leg: { startId: string | null; endId: string | null }
+  routes: Omit<Route, 'fromId' | 'toId'>[]
+  measurements: EditSnapshot['measurements']
+}
+
+/** Turns a legacy session's leg into the free leg; its undo history is dropped. */
+function migrate(session: Session): Session {
+  const content = session.content as EditSnapshot | LegacyContent
+  if (!('leg' in content)) return session
+  const find = (id: string | null) => content.controls.find((c) => c.id === id) ?? null
+  const start = find(content.leg.startId)
+  const end = find(content.leg.endId)
+  return {
+    ...session,
+    content: {
+      controls: [],
+      freeLeg: { start, end },
+      selectedLeg: { kind: 'free' },
+      routes: start && end ? content.routes.map((r) => ({ ...r, fromId: start.id, toId: end.id })) : [],
+      measurements: content.measurements,
+    },
+    past: [],
+    future: [],
+  }
+}
+
 async function restore() {
-  const session = await withStore<Session | undefined>('readonly', (store) => store.get(KEY))
-  if (!session) return
+  const saved = await withStore<Session | undefined>('readonly', (store) => store.get(KEY))
+  if (!saved) return
+  const session = migrate(saved)
   const { openFile, setPage } = useMapStore.getState()
   // MapView shows a pending view instead of fitting the page; queue it for the right page.
   const onFirstPage = session.pageNumber === 1

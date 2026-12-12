@@ -3,9 +3,14 @@ import { useMemo } from 'react'
 import { LegExportDialog } from '@/components/LegExportDialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { courseLegs } from '@/geo/course'
 import { compareRoutes } from '@/geo/leg'
 import { formatDistance } from '@/geo/scale'
-import { selectLegEnd, selectLegStart, useMapStore } from '@/state/store'
+import { type LegSelection, legRoutes, selectLegEnd, selectLegStart, useMapStore } from '@/state/store'
+
+const FREE = 'free'
+const legValue = (sel: LegSelection) => (sel.kind === 'free' ? FREE : `${sel.startId}:${sel.endId}`)
 
 const pct = (ratio: number) => `${Math.round(ratio * 100)} %`
 
@@ -13,7 +18,17 @@ export function LegPanel() {
   const tool = useMapStore((s) => s.tool)
   const start = useMapStore(selectLegStart)
   const end = useMapStore(selectLegEnd)
-  const routes = useMapStore((s) => s.routes)
+  const controls = useMapStore((s) => s.controls)
+  const freeLeg = useMapStore((s) => s.freeLeg)
+  const selectedLeg = useMapStore((s) => s.selectedLeg)
+  const allRoutes = useMapStore((s) => s.routes)
+  const selectLeg = useMapStore((s) => s.selectLeg)
+  const routes = useMemo(
+    () => legRoutes({ controls, freeLeg, selectedLeg, routes: allRoutes }),
+    [controls, freeLeg, selectedLeg, allRoutes],
+  )
+  const legs = useMemo(() => courseLegs(controls), [controls])
+  const free = selectedLeg.kind === 'free'
   const originalScale = useMapStore((s) => s.originalScale)
   const hoveredRouteId = useMapStore((s) => s.hoveredRouteId)
   const renameRoute = useMapStore((s) => s.renameRoute)
@@ -42,12 +57,37 @@ export function LegPanel() {
         {start && (
           <div className="flex items-center gap-1">
             <LegExportDialog />
-            <Button size="xs" variant="ghost" onClick={clearLeg}>
-              Clear
-            </Button>
+            {/* A course leg keeps its controls; only its routes are cleared. */}
+            {(free || routes.length > 0) && (
+              <Button size="xs" variant="ghost" onClick={clearLeg}>
+                Clear
+              </Button>
+            )}
           </div>
         )}
       </div>
+
+      {legs.length > 0 && (
+        <Select
+          value={legValue(selectedLeg)}
+          onValueChange={(v) => {
+            const leg = legs.find((l) => legValue({ kind: 'course', ...l }) === v)
+            selectLeg(leg ? { kind: 'course', startId: leg.startId, endId: leg.endId } : { kind: 'free' })
+          }}
+        >
+          <SelectTrigger size="sm" className="w-full" aria-label="Leg">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {legs.map((l) => (
+              <SelectItem key={legValue({ kind: 'course', ...l })} value={legValue({ kind: 'course', ...l })}>
+                Leg {l.label}
+              </SelectItem>
+            ))}
+            <SelectItem value={FREE}>Free leg</SelectItem>
+          </SelectContent>
+        </Select>
+      )}
 
       <p className="text-xs text-muted-foreground">{hint}</p>
 

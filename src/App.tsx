@@ -1,5 +1,6 @@
-import { HandIcon, RouteIcon, RulerIcon } from 'lucide-react'
+import { FlagIcon, HandIcon, RouteIcon, RulerIcon } from 'lucide-react'
 import { useState } from 'react'
+import { CoursePanel } from '@/components/CoursePanel'
 import { LegPanel } from '@/components/LegPanel'
 import { MapControls } from '@/components/MapControls'
 import { MapInfoPanel } from '@/components/MapInfoPanel'
@@ -47,6 +48,10 @@ export default function App() {
             <RulerIcon />
             Measure
           </ToggleGroupItem>
+          <ToggleGroupItem value="course" aria-label="Course">
+            <FlagIcon />
+            Course
+          </ToggleGroupItem>
           <ToggleGroupItem value="leg" aria-label="Leg">
             <RouteIcon />
             Leg
@@ -89,6 +94,8 @@ export default function App() {
         <aside className="flex w-80 shrink-0 flex-col gap-5 overflow-y-auto border-l p-4">
           <MapInfoPanel />
           <ScaleSettings />
+          <Separator />
+          <CoursePanel />
           <Separator />
           <LegPanel />
           <Separator />

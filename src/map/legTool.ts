@@ -16,6 +16,8 @@ const DUPLICATE_PX = 4
 export interface LegToolOptions extends LegStyleContext {
   getStart: () => number[] | null
   getEnd: () => number[] | null
+  /** How far the leg's start / end symbol reaches from its centre (page mm). */
+  getRadius: (role: 'start' | 'end') => number
   placeStart: (coord: number[]) => void
   placeEnd: (coord: number[]) => void
   addRoute: (waypoints: number[][]) => void
@@ -53,10 +55,8 @@ export function createLegTool(opts: LegToolOptions) {
     reset()
   }
 
-  const insideCircle = (coord: number[], centre: number[] | null) => {
-    if (!centre) return false
-    return Math.hypot(coord[0] - centre[0], coord[1] - centre[1]) <= overprintSizes(opts).radius
-  }
+  const insideStart = (coord: number[]) => inside(coord, opts.getStart(), opts.getRadius('start'))
+  const insideEnd = (coord: number[]) => inside(coord, opts.getEnd(), opts.getRadius('end'))
 
   const render = () => {
     previewSource.clear()
@@ -100,13 +100,13 @@ export function createLegTool(opts: LegToolOptions) {
 
     if (!drawing) {
       // Starting a route: clicks on the end control don't start one.
-      if (insideCircle(coord, end)) return
+      if (insideEnd(coord)) return
       setDrawing(true)
-      if (!insideCircle(coord, start)) waypoints = [coord]
+      if (!insideStart(coord)) waypoints = [coord]
       return render()
     }
-    if (insideCircle(coord, end)) return finish()
-    if (waypoints.length === 0 && insideCircle(coord, start)) return
+    if (insideEnd(coord)) return finish()
+    if (waypoints.length === 0 && insideStart(coord)) return
     if (isDuplicate(coord, resolution)) return
     waypoints = [...waypoints, coord]
     render()
@@ -164,4 +164,8 @@ export function createLegTool(opts: LegToolOptions) {
     cancel: reset,
     dispose: () => window.removeEventListener('keydown', onKey),
   }
+}
+
+function inside(coord: number[], centre: number[] | null, radius: number): boolean {
+  return !!centre && Math.hypot(coord[0] - centre[0], coord[1] - centre[1]) <= radius
 }

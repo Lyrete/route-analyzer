@@ -11,7 +11,7 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog'
 import { renderLegImage } from '@/export/legImage'
-import { selectLegEnd, selectLegStart, selectTargetScale, useMapStore } from '@/state/store'
+import { legRoutes, selectLegEnd, selectLegStart, selectTargetScale, useMapStore } from '@/state/store'
 
 const FILE_NAME = 'leg-analysis.png'
 
@@ -58,7 +58,7 @@ function LegImagePreview() {
       pageSizeMm: s.pageSizeMm,
       start,
       end,
-      routes: s.routes,
+      routes: legRoutes(s),
       originalScale: s.originalScale,
       targetScale: selectTargetScale(s),
     })

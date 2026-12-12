@@ -9,6 +9,13 @@ export const OVERPRINT = {
   controlDiameter: 5.0,
   /** Line width of circles and leg lines. */
   lineWidth: 0.35,
+  /** Start triangle side (symbol 701). */
+  startSide: 7.0,
+  /** Finish: two concentric circles (symbol 706). */
+  finishInnerDiameter: 5.0,
+  finishOuterDiameter: 7.0,
+  /** Control number height (symbol 704). */
+  numberHeight: 4.0,
 } as const
 
 /** Overprint purple. */

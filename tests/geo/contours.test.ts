@@ -1,23 +1,45 @@
 import { describe, expect, it } from 'vitest'
-import { climbEstimate, crossingShape, detectContourInterval, findCrossings, isContourBrown } from '@/geo/contours'
+import { climbEstimate, contourClassifier, crossingShape, detectContourInterval, findCrossings } from '@/geo/contours'
+import { MAP_STANDARD_IDS, MAP_STANDARDS } from '@/geo/standards'
 
-describe('isContourBrown', () => {
-  it('accepts contour brown and its darker / slightly lighter tones', () => {
-    expect(isContourBrown(209, 92, 0)).toBe(true)
-    expect(isContourBrown(180, 90, 30)).toBe(true)
-    expect(isContourBrown(220, 120, 40)).toBe(true)
+describe.each(MAP_STANDARD_IDS)('contour colour (%s)', (id) => {
+  const isContour = contourClassifier(MAP_STANDARDS[id].palette)
+
+  it('accepts contour brown, its shades and anti-aliased edges', () => {
+    expect(isContour(209, 92, 0)).toBe(true)
+    expect(isContour(180, 90, 30)).toBe(true)
+    expect(isContour(220, 120, 40)).toBe(true)
+    expect(isContour(213, 117, 64)).toBe(true) // 75 % over white
+    expect(isContour(220, 115, 13)).toBe(true) // 75 % over yellow
+    // Official browns as pdf.js renders them: 25 75 100 0 (2024) and 0 56 100 18 (before).
+    expect(isContour(206, 90, 36)).toBe(true)
+    expect(isContour(224, 113, 30)).toBe(true)
   })
 
-  it('rejects paved-area fill, faint anti-aliasing and other map colours', () => {
-    expect(isContourBrown(229, 200, 165)).toBe(false) // light brown fill
-    expect(isContourBrown(240, 200, 170)).toBe(false) // faint edge pixel
-    expect(isContourBrown(0, 0, 0)).toBe(false)
-    expect(isContourBrown(255, 255, 255)).toBe(false)
-    expect(isContourBrown(128, 128, 128)).toBe(false)
-    expect(isContourBrown(166, 38, 255)).toBe(false) // overprint purple
-    expect(isContourBrown(0, 150, 60)).toBe(false) // green
-    expect(isContourBrown(0, 120, 220)).toBe(false) // blue
-    expect(isContourBrown(255, 200, 0)).toBe(false) // yellow
+  it('rejects other map colours', () => {
+    expect(isContour(255, 186, 54)).toBe(false) // ISOM yellow #FFBA35
+    expect(isContour(255, 200, 0)).toBe(false) // yellow
+    expect(isContour(255, 221, 155)).toBe(false) // yellow 50 %
+    expect(isContour(232, 167, 116)).toBe(false) // brown 50 % (paved area)
+    expect(isContour(229, 200, 165)).toBe(false) // light brown fill
+    expect(isContour(240, 200, 170)).toBe(false) // faint edge pixel
+    expect(isContour(140, 150, 60)).toBe(false) // olive green
+    expect(isContour(0, 0, 0)).toBe(false)
+    expect(isContour(255, 255, 255)).toBe(false)
+    expect(isContour(128, 128, 128)).toBe(false)
+    expect(isContour(166, 38, 255)).toBe(false) // overprint purple
+    expect(isContour(0, 150, 60)).toBe(false) // green
+    expect(isContour(0, 120, 220)).toBe(false) // blue
+    expect(isContour(200, 30, 30)).toBe(false) // red (not on the palette, far from brown)
+    expect(isContour(230, 60, 40)).toBe(false) // orange-red
+    // Official colours as pdf.js renders them.
+    expect(isContour(235, 173, 132)).toBe(false) // brown 50 % paved area
+    expect(isContour(243, 200, 171)).toBe(false) // brown 30 % paved area
+    expect(isContour(255, 189, 86)).toBe(false) // yellow 100 %
+    expect(isContour(255, 205, 126)).toBe(false) // yellow 75 %
+    expect(isContour(171, 167, 56)).toBe(false) // olive green
+    expect(isContour(167, 73, 165)).toBe(false) // course purple
+    expect(isContour(44, 46, 53)).toBe(false) // black 100 %
   })
 })
 

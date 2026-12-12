@@ -3,26 +3,41 @@
  * rendered map, and short runs of contour brown count as one crossing each.
  */
 
-/** Default contour interval (m) when the map doesn't say. Common on sprint maps. */
-export const DEFAULT_CONTOUR_INTERVAL = 2.5
+import { colourDistance, labOf } from './colour'
+import type { PaletteColor } from './standards'
 
 /**
- * Whether a pixel is contour brown (ISSprOM / ISOM brown ≈ rgb(209, 92, 0)). Light browns
- * (paved area fill, faint anti-aliasing) are excluded by lightness, black and greys by
- * saturation, purple overprint and green / blue / yellow by hue.
+ * Farthest a pixel may be (CIEDE2000) from the nearest contour colour. Real browns and line
+ * edges are within ~7; orange-reds from logos and text start at ~9.
  */
-export function isContourBrown(r: number, g: number, b: number): boolean {
-  const max = Math.max(r, g, b) / 255
-  const min = Math.min(r, g, b) / 255
-  const l = (max + min) / 2
-  const d = max - min
-  if (d === 0) return false
-  const s = d / (1 - Math.abs(2 * l - 1))
-  if (s < 0.45 || l > 0.62 || l < 0.12) return false
-  // Hue in degrees; brown / orange is red-dominant with green in between.
-  if (max !== r / 255) return false
-  const h = (60 * ((g - b) / 255 / d) + 360) % 360
-  return h >= 10 && h <= 45
+const MAX_CONTOUR_DELTA_E = 8
+
+/**
+ * Pixel classifier for a map palette: a pixel is contour colour when the nearest palette
+ * colour (in CIELAB) is a contour entry and close enough. Results are cached per colour.
+ */
+export function contourClassifier(palette: readonly PaletteColor[]): (r: number, g: number, b: number) => boolean {
+  const entries = palette.map((p) => ({ lab: labOf(...p.rgb), contour: p.group === 'contour' }))
+  const cache = new Map<number, boolean>()
+  return (r, g, b) => {
+    const key = (r << 16) | (g << 8) | b
+    let hit = cache.get(key)
+    if (hit === undefined) {
+      const lab = labOf(r, g, b)
+      let best = entries[0]
+      let bestD = Infinity
+      for (const e of entries) {
+        const d = colourDistance(lab, e.lab)
+        if (d < bestD) {
+          bestD = d
+          best = e
+        }
+      }
+      hit = best.contour && bestD <= MAX_CONTOUR_DELTA_E
+      cache.set(key, hit)
+    }
+    return hit
+  }
 }
 
 export interface CrossingOptions {

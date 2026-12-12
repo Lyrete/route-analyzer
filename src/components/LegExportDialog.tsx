@@ -11,7 +11,7 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog'
 import { renderLegImage } from '@/export/legImage'
-import { legRoutes, selectLegEnd, selectLegStart, selectTargetScale, useMapStore } from '@/state/store'
+import { legRoutes, selectLegEnd, selectLegStart, selectStandard, selectTargetScale, useMapStore } from '@/state/store'
 
 const FILE_NAME = 'leg-analysis.png'
 
@@ -61,6 +61,7 @@ function LegImagePreview() {
       routes: legRoutes(s),
       originalScale: s.originalScale,
       targetScale: selectTargetScale(s),
+      standard: selectStandard(s),
     })
       .then((canvas) => new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png')))
       .then((blob) => {

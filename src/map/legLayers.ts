@@ -10,7 +10,8 @@ import { type ControlKind, numberPosition, startRotation } from '@/geo/course'
 import { placeLabels } from '@/geo/labels'
 import { routePath, rotatePoint, trimLine } from '@/geo/leg'
 import { formatDistance, lineLength, mmToGround } from '@/geo/scale'
-import { OVERPRINT, OVERPRINT_COLOR, symbolOnPage } from '@/geo/symbols'
+import { type MapStandard } from '@/geo/standards'
+import { OVERPRINT_COLOR, overprintOnPage, type OverprintSizes } from '@/geo/symbols'
 import type { Control, Route } from '@/state/store'
 
 /** Course control kinds, plus the free leg's plain circles. */
@@ -23,6 +24,7 @@ export type SymbolKind = ControlKind | 'free'
 export const SMOOTH = { updateWhileAnimating: true, updateWhileInteracting: true } as const
 
 export interface LegStyleContext {
+  standard: () => MapStandard
   originalScale: () => number
   targetScale: () => number
   hoveredRouteId: () => string | null
@@ -74,23 +76,11 @@ export function routePointStyle(color: string, kind: 'point' | 'grab' | 'add'): 
   return new Style({ image, zIndex: 2 })
 }
 
-export type OverprintSizes = ReturnType<typeof overprintSizes>
+export type { OverprintSizes }
 
-/** Overprint symbol sizes in page mm at the current scales. */
-export function overprintSizes(ctx: Pick<LegStyleContext, 'originalScale' | 'targetScale'>) {
-  const o = ctx.originalScale()
-  const t = ctx.targetScale()
-  const onPage = (mm: number) => symbolOnPage(mm, o, t)
-  return {
-    /** Control circle radius. */
-    radius: onPage(OVERPRINT.controlDiameter / 2),
-    lineWidth: onPage(OVERPRINT.lineWidth),
-    /** Distance from the start triangle's centre to its corners. */
-    startRadius: onPage(OVERPRINT.startSide / Math.sqrt(3)),
-    finishInner: onPage(OVERPRINT.finishInnerDiameter / 2),
-    finishOuter: onPage(OVERPRINT.finishOuterDiameter / 2),
-    numberHeight: onPage(OVERPRINT.numberHeight),
-  }
+/** Overprint symbol sizes in page mm at the current standard and scales. */
+export function overprintSizes(ctx: Pick<LegStyleContext, 'standard' | 'originalScale'>) {
+  return overprintOnPage(ctx.standard(), ctx.originalScale())
 }
 
 /** How far a symbol reaches from its centre (lines stop there, clicks inside it hit it). */

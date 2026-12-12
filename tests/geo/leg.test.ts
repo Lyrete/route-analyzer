@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { compareRoutes, legUpRotation, midpoint, rotatedBounds, rotatePoint, routePath, trimLine } from '@/geo/leg'
-import { OVERPRINT, symbolOnPage } from '@/geo/symbols'
+import { MAP_STANDARDS } from '@/geo/standards'
+import { overprintOnPage } from '@/geo/symbols'
 import { MapScale } from '@/geo/scale'
 
 const start = [0, 0]
@@ -75,14 +76,24 @@ describe('midpoint', () => {
   })
 })
 
-describe('symbolOnPage', () => {
-  it('keeps print size at the original scale', () => {
-    expect(symbolOnPage(OVERPRINT.controlDiameter, MapScale.Sprint, MapScale.Sprint)).toBe(5)
+describe('overprintOnPage', () => {
+  const sprint = MAP_STANDARDS['issprom-2019']
+  const forest = MAP_STANDARDS['isom-2017']
+
+  it('uses the spec sizes at the base scales', () => {
+    // ISSprOM control circle ø 6.0 mm; ISOM ø 5.0 mm, start 6.0 mm, finish 4.0 / 6.0 mm.
+    expect(overprintOnPage(sprint, MapScale.Sprint).radius).toBe(3)
+    const isom = overprintOnPage(forest, MapScale.Forest)
+    expect(isom.radius).toBe(2.5)
+    expect(isom.startRadius).toBeCloseTo(6 / Math.sqrt(3))
+    expect([isom.finishInner, isom.finishOuter]).toEqual([2, 3])
   })
 
-  it('shrinks on the page when the map is enlarged for print', () => {
-    // 1:4000 printed at 1:3000: a 5 mm circle covers 3.75 mm of the PDF page.
-    expect(symbolOnPage(5, MapScale.Sprint, MapScale.SprintLarge)).toBeCloseTo(3.75)
+  it('enlarges symbols with the map', () => {
+    // ISOM drawn at 1:10 000: 150 %.
+    expect(overprintOnPage(forest, MapScale.Middle).radius).toBeCloseTo(3.75)
+    // A sprint map drawn at 1:3000: 133 %.
+    expect(overprintOnPage(sprint, MapScale.SprintLarge).radius).toBeCloseTo(4)
   })
 })
 

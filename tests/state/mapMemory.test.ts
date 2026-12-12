@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { mapKey, recallScale, rememberScale } from '@/state/scaleMemory'
+import { mapKey, recallPage, recallScale, rememberPage, rememberScale } from '@/state/mapMemory'
 import { MapScale } from '@/geo/scale'
 
 function memoryStorage() {
@@ -62,5 +62,48 @@ describe('scale memory', () => {
     expect(recallScale('id:0', storage)).toBeNull()
     expect(recallScale('id:1', storage)).toBe(MapScale.Sprint)
     expect(recallScale('id:100', storage)).toBe(MapScale.Sprint)
+  })
+})
+
+describe('page memory', () => {
+  const memory = { standard: 'isom-2017', source: 'colours', evidence: 'mostly vegetation greens', contourInterval: 5 } as const
+
+  it('round-trips per page, next to the scale', () => {
+    const storage = memoryStorage()
+    rememberScale('id:a', MapScale.Middle, 'forest.pdf', storage)
+    rememberPage('id:a', 2, memory, 'forest.pdf', storage)
+    expect(recallPage('id:a', 2, storage)).toEqual(memory)
+    expect(recallPage('id:a', 1, storage)).toBeNull()
+    expect(recallScale('id:a', storage)).toBe(MapScale.Middle)
+  })
+
+  it('keeps a map with page memory but no scale', () => {
+    const storage = memoryStorage()
+    rememberPage('id:b', 1, { standard: 'issprom-2019', source: 'user', contourInterval: 2 }, undefined, storage)
+    expect(recallPage('id:b', 1, storage)?.contourInterval).toBe(2)
+    expect(recallScale('id:b', storage)).toBeNull()
+  })
+
+  it('still reads entries saved before page memory existed', () => {
+    const storage = memoryStorage()
+    storage.setItem('route-analyzer:scales:v2', JSON.stringify({ 'id:a': { scale: 4000, usedAt: 1 } }))
+    expect(recallScale('id:a', storage)).toBe(4000)
+    expect(recallPage('id:a', 1, storage)).toBeNull()
+  })
+
+  it('drops invalid page data', () => {
+    const storage = memoryStorage()
+    storage.setItem(
+      'route-analyzer:scales:v2',
+      JSON.stringify({
+        'id:a': {
+          scale: 4000,
+          pages: { 1: { standard: 'mtbo', source: 'text', contourInterval: 5 }, 2: { ...memory, contourInterval: -1 } },
+        },
+      }),
+    )
+    expect(recallPage('id:a', 1, storage)).toBeNull()
+    expect(recallPage('id:a', 2, storage)).toBeNull()
+    expect(recallScale('id:a', storage)).toBe(4000)
   })
 })

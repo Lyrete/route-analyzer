@@ -22,3 +22,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Folder to store IOF mapping guidelines, might be used for later processing but no need to commit
+guidelines

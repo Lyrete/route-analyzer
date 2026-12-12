@@ -1,12 +1,20 @@
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist'
 import { create } from 'zustand'
-import { DEFAULT_CONTOUR_INTERVAL, detectContourInterval } from '@/geo/contours'
+import { detectContourInterval } from '@/geo/contours'
+import {
+  type ColourShares,
+  guessStandard,
+  MAP_STANDARDS,
+  type MapStandardId,
+  type StandardSource,
+} from '@/geo/standards'
 import { DEFAULT_SCALE, MM_PER_PT } from '@/geo/scale'
 import { analyzePage, type PageAnalysis } from '@/pdf/analyzePage'
+import { pageColourShares } from '@/pdf/detectStandard'
 import { detectScale, getPageText, type ScaleCandidate } from '@/pdf/detectScale'
 import { loadPdf } from '@/pdf/pdfjs'
 import { pushSnapshot, redo, undo } from './history'
-import { mapKey, recallScale, rememberScale } from './scaleMemory'
+import { mapKey, type PageMemory, recallPage, recallScale, rememberPage, rememberScale } from './mapMemory'
 
 export type Tool = 'pan' | 'measure' | 'course' | 'leg'
 
@@ -81,7 +89,13 @@ interface MapState {
   originalScale: number
   /** Scale to work / print at; null = same as original. */
   targetScale: number | null
-  /** Contour interval in metres (from the map text, or a default). */
+  /** Mapping standard the map follows: symbol sizes, colours, default contour interval. */
+  mapStandard: MapStandardId
+  /** Where `mapStandard` came from; guesses from the scale follow scale changes. */
+  mapStandardSource: StandardSource
+  /** Why the standard was recognised from the map colours, for the UI. */
+  mapStandardEvidence: string | null
+  /** Contour interval in metres (from the map text, or the standard's default). */
   contourInterval: number
 
   tool: Tool
@@ -111,6 +125,7 @@ interface MapState {
   setOriginalScale: (scale: number) => void
   closeScalePrompt: () => void
   setTargetScale: (scale: number | null) => void
+  setMapStandard: (id: MapStandardId) => void
   setContourInterval: (interval: number) => void
   /** Height difference of the selected leg; null = unknown. */
   setLegHeight: (dh: number | null, opts?: EditOptions) => void
@@ -184,6 +199,46 @@ const EMPTY_PAGE_CONTENT = {
   legFocused: false,
 } satisfies Partial<MapState>
 
+/** Standard and contour interval for a page that wasn't seen before. */
+function recognisePage(text: string, originalScale: number, shares: ColourShares | null): PageMemory {
+  const { id, source, evidence } = guessStandard(text, originalScale, shares)
+  return {
+    standard: id,
+    source,
+    evidence,
+    contourInterval: detectContourInterval(text) ?? MAP_STANDARDS[id].defaultInterval,
+  }
+}
+
+const fromMemory = (m: PageMemory) => ({
+  mapStandard: m.standard,
+  mapStandardSource: m.source,
+  mapStandardEvidence: m.evidence ?? null,
+  contourInterval: m.contourInterval,
+})
+
+/** Saves the current page's standard and interval with the map (see `mapMemory`). */
+function rememberCurrentPage(s: MapState) {
+  if (!s.mapKey || !s.page) return
+  rememberPage(
+    s.mapKey,
+    s.pageNumber,
+    {
+      standard: s.mapStandard,
+      source: s.mapStandardSource,
+      evidence: s.mapStandardEvidence ?? undefined,
+      contourInterval: s.contourInterval,
+    },
+    s.fileName ?? undefined,
+  )
+}
+
+/** Changes the standard; an interval still at the old standard's default follows to the new one. */
+function switchStandard(s: MapState, id: MapStandardId): Partial<MapState> {
+  const keepInterval = s.contourInterval !== MAP_STANDARDS[s.mapStandard].defaultInterval
+  return { mapStandard: id, contourInterval: keepInterval ? s.contourInterval : MAP_STANDARDS[id].defaultInterval }
+}
+
 // Guards against out-of-order async loads when files/pages change quickly.
 let loadToken = 0
 
@@ -213,7 +268,10 @@ export const useMapStore = create<MapState>()((set, get) => {
   error: null,
   originalScale: DEFAULT_SCALE,
   targetScale: null,
-  contourInterval: DEFAULT_CONTOUR_INTERVAL,
+  mapStandard: 'issprom-2019',
+  mapStandardSource: 'scale',
+  mapStandardEvidence: null,
+  contourInterval: MAP_STANDARDS['issprom-2019'].defaultInterval,
   tool: 'pan',
   historyVersion: 0,
   ...EMPTY_PAGE_CONTENT,
@@ -247,21 +305,36 @@ export const useMapStore = create<MapState>()((set, get) => {
     set({ loading: true, loadingStage: 'analysing', error: null })
     try {
       const page = await doc.getPage(pageNumber)
-      const [analysis, text] = await Promise.all([analyzePage(page), getPageText(page)])
+      const viewport = page.getViewport({ scale: 1 })
+      const pageSizeMm: [number, number] = [viewport.width * MM_PER_PT, viewport.height * MM_PER_PT]
+      // A page seen before keeps what was recognised or chosen then: no colour analysis.
+      const key = get().mapKey
+      const remembered = key ? recallPage(key, pageNumber) : null
+      const [analysis, text, shares] = await Promise.all([
+        analyzePage(page),
+        getPageText(page),
+        remembered
+          ? null
+          : pageColourShares(page, pageSizeMm).catch((e: unknown) => {
+              console.warn('Colour analysis failed', e)
+              return null
+            }),
+      ])
       if (token !== loadToken) return
       const scaleCandidates = detectScale(text, get().fileName ?? '')
-      const viewport = page.getViewport({ scale: 1 })
+      const memory = remembered ?? recognisePage(text, get().originalScale, shares)
       set({
         pageNumber,
         page,
-        pageSizeMm: [viewport.width * MM_PER_PT, viewport.height * MM_PER_PT],
+        pageSizeMm,
         analysis,
         scaleCandidates,
-        contourInterval: detectContourInterval(text) ?? DEFAULT_CONTOUR_INTERVAL,
+        ...fromMemory(memory),
         ...EMPTY_PAGE_CONTENT,
         loading: false,
         loadingStage: null,
       })
+      if (!remembered) rememberCurrentPage(get())
     } catch (err) {
       if (token === loadToken) {
         set({ loading: false, loadingStage: null, error: err instanceof Error ? err.message : String(err) })
@@ -272,11 +345,24 @@ export const useMapStore = create<MapState>()((set, get) => {
   setOriginalScale: (originalScale) => {
     const { mapKey: key, fileName } = get()
     if (key) rememberScale(key, originalScale, fileName ?? undefined)
-    set({ originalScale })
+    set((s) => {
+      // A standard guessed from the scale follows the scale.
+      if (s.mapStandardSource !== 'scale') return { originalScale }
+      const { id } = guessStandard('', originalScale)
+      return { originalScale, ...switchStandard(s, id) }
+    })
+    rememberCurrentPage(get())
   },
   closeScalePrompt: () => set({ scalePromptOpen: false }),
   setTargetScale: (targetScale) => set({ targetScale }),
-  setContourInterval: (contourInterval) => set({ contourInterval }),
+  setMapStandard: (id) => {
+    set((s) => ({ ...switchStandard(s, id), mapStandardSource: 'user', mapStandardEvidence: null }))
+    rememberCurrentPage(get())
+  },
+  setContourInterval: (contourInterval) => {
+    set({ contourInterval })
+    rememberCurrentPage(get())
+  },
   setLegHeight: (dh, opts) =>
     edit((s) => {
       const ids = selectLegIds(s)
@@ -390,6 +476,9 @@ export const useMapStore = create<MapState>()((set, get) => {
   setLegFocused: (legFocused) => set({ legFocused }),
   }
 })
+
+/** The map's standard. */
+export const selectStandard = (s: Pick<MapState, 'mapStandard'>) => MAP_STANDARDS[s.mapStandard]
 
 /** Effective working scale (target, or original when no target is set). */
 export const selectTargetScale = (s: MapState) => s.targetScale ?? s.originalScale

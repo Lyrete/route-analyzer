@@ -3,6 +3,7 @@
  * page loads, so a full refresh (or a hot reload that falls back to one) doesn't lose test legs.
  */
 import { NEXT_PAGE, onViewChanged, setPendingView, snapshotCurrentView, type ViewSnapshot } from '@/map/viewHandoff'
+import type { MapStandardId, StandardSource } from '@/geo/standards'
 import { type Control, type EditSnapshot, type MapState, type Route, type Tool, useMapStore } from '@/state/store'
 
 const DB = 'route-analyzer-dev'
@@ -15,6 +16,10 @@ interface Session {
   pageNumber: number
   originalScale: number
   targetScale: number | null
+  /** Missing in sessions saved before map standards. */
+  mapStandard?: MapStandardId
+  mapStandardSource?: StandardSource
+  contourInterval?: number
   tool: Tool
   content: EditSnapshot
   past: EditSnapshot[]
@@ -53,6 +58,9 @@ function sessionOf(s: MapState): Session | null {
     pageNumber: s.pageNumber,
     originalScale: s.originalScale,
     targetScale: s.targetScale,
+    mapStandard: s.mapStandard,
+    mapStandardSource: s.mapStandardSource,
+    contourInterval: s.contourInterval,
     tool: s.tool,
     content: {
       controls: s.controls,
@@ -74,6 +82,8 @@ const WATCHED = [
   'page',
   'originalScale',
   'targetScale',
+  'mapStandard',
+  'contourInterval',
   'tool',
   'controls',
   'freeLeg',
@@ -135,6 +145,9 @@ async function restore() {
     future: session.future,
     originalScale: session.originalScale,
     targetScale: session.targetScale,
+    // Otherwise keep what loading the page guessed.
+    ...(session.mapStandard && { mapStandard: session.mapStandard, mapStandardSource: session.mapStandardSource ?? 'user' }),
+    ...(session.contourInterval != null && { contourInterval: session.contourInterval }),
     tool: session.tool,
   })
 }

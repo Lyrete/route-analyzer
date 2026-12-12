@@ -2,7 +2,8 @@ import type { PDFPageProxy } from 'pdfjs-dist'
 import { placeLabels } from '@/geo/labels'
 import { compareRoutes, legUpRotation, rotatedBounds, rotatePoint, routePath, trimLine } from '@/geo/leg'
 import { formatDistance, formatScale, lineLength, mmToGround } from '@/geo/scale'
-import { OVERPRINT, OVERPRINT_COLOR, symbolOnPage } from '@/geo/symbols'
+import type { MapStandard } from '@/geo/standards'
+import { OVERPRINT_COLOR, overprintOnPage } from '@/geo/symbols'
 import { type ExtentMm, renderRegion } from '@/pdf/renderRegion'
 import type { Route } from '@/state/store'
 
@@ -14,6 +15,7 @@ export interface LegImageInput {
   routes: Route[]
   originalScale: number
   targetScale: number
+  standard: MapStandard
 }
 
 /** Longer side of the map part of the image, in pixels. */
@@ -33,14 +35,13 @@ const pct = (ratio: number) => `${Math.round(ratio * 100)} %`
  * a comparison table underneath.
  */
 export async function renderLegImage(input: LegImageInput): Promise<HTMLCanvasElement> {
-  const { page, pageSizeMm, start, end, routes, originalScale, targetScale } = input
+  const { page, pageSizeMm, start, end, routes, originalScale, targetScale, standard } = input
   await document.fonts.ready
 
   // Work in "screen" axes u = rotate(p, -rotation): the leg points straight up (+y).
   const rotation = legUpRotation(start, end)
   const paths = routes.map((r) => routePath(start, r.waypoints, end))
-  const radius = symbolOnPage(OVERPRINT.controlDiameter / 2, originalScale, targetScale)
-  const lineWidth = symbolOnPage(OVERPRINT.lineWidth, originalScale, targetScale)
+  const { radius, lineWidth } = overprintOnPage(standard, originalScale)
   const legLength = Math.hypot(end[0] - start[0], end[1] - start[1])
   const margin = Math.max(radius * 4, legLength * 0.2)
 

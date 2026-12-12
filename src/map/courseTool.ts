@@ -12,7 +12,7 @@ import { type LegStyleContext, overprintSizes, SMOOTH, symbolStyle, withAlpha } 
 
 const GHOST_OPACITY = 0.45
 
-export interface CourseToolOptions extends Pick<LegStyleContext, 'originalScale' | 'targetScale'> {
+export interface CourseToolOptions extends Pick<LegStyleContext, 'standard' | 'originalScale' | 'targetScale'> {
   /** Course control centres in order. */
   getCourse: () => number[][]
   appendControl: (coord: number[]) => void

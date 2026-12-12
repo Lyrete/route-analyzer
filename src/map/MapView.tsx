@@ -22,6 +22,7 @@ import {
   selectLegEnd,
   selectLegIds,
   selectLegStart,
+  selectStandard,
   selectTargetScale,
   useMapStore,
 } from '@/state/store'
@@ -43,6 +44,7 @@ const store = () => useMapStore.getState()
 const hover = { controlId: null as string | null }
 
 const legStyleContext: LegStyleContext = {
+  standard: () => selectStandard(store()),
   originalScale: () => store().originalScale,
   targetScale: () => selectTargetScale(store()),
   hoveredRouteId: () => store().hoveredRouteId,
@@ -51,8 +53,9 @@ const legStyleContext: LegStyleContext = {
   // In the leg tool the course is faded apart from the selected leg (all of it for the free leg).
   highlightLeg: () => (store().tool === 'leg' ? (selectLegIds(store()) ?? NO_LEG) : null),
   crossings: (path) => {
-    const page = store().page
-    const result = page ? useContourStore.getState().results[crossingsKey(page, path)] : undefined
+    const s = store()
+    const ctx = s.page && { page: s.page, standard: selectStandard(s), originalScale: s.originalScale }
+    const result = ctx ? useContourStore.getState().results[crossingsKey(ctx, path)] : undefined
     return typeof result === 'object' ? { points: result.points, ignored: result.ignored.map((i) => i.point) } : null
   },
 }
@@ -122,6 +125,7 @@ export function MapView() {
   const originalScale = useMapStore((s) => s.originalScale)
   const analysis = useMapStore((s) => s.analysis)
   const targetScale = useMapStore(selectTargetScale)
+  const mapStandard = useMapStore((s) => s.mapStandard)
   const controls = useMapStore((s) => s.controls)
   const freeLeg = useMapStore((s) => s.freeLeg)
   const selectedLeg = useMapStore((s) => s.selectedLeg)
@@ -505,7 +509,7 @@ export function MapView() {
   useEffect(() => {
     ctx.current?.leg.refresh()
     ctx.current?.legTool.refresh()
-  }, [originalScale, targetScale, hoveredRouteId])
+  }, [originalScale, targetScale, mapStandard, hoveredRouteId])
 
   useEffect(() => {
     ctx.current?.measure.setMeasurements(measurements)

@@ -25,6 +25,7 @@ import {
   selectTargetScale,
   useMapStore,
 } from '@/state/store'
+import { crossingsKey, useContourStore } from '@/state/contours'
 import { createCourseTool } from './courseTool'
 import { createLegLayers, type LegStyleContext, overprintSizes, routePointStyle, type SymbolKind, symbolRadius } from './legLayers'
 import { createLegTool } from './legTool'
@@ -49,6 +50,11 @@ const legStyleContext: LegStyleContext = {
   rotation: () => getCurrentView()?.getRotation() ?? 0,
   // In the leg tool the course is faded apart from the selected leg (all of it for the free leg).
   highlightLeg: () => (store().tool === 'leg' ? (selectLegIds(store()) ?? NO_LEG) : null),
+  crossings: (path) => {
+    const page = store().page
+    const result = page ? useContourStore.getState().results[crossingsKey(page, path)] : undefined
+    return typeof result === 'object' ? { points: result.points, ignored: result.ignored.map((i) => i.point) } : null
+  },
 }
 
 const NO_LEG = { startId: '', endId: '' }
@@ -360,7 +366,11 @@ export function MapView() {
       unfocusLeg,
     }
 
+    // Crossing ticks appear once the sampling is done.
+    const unsubscribeContours = useContourStore.subscribe(() => leg.routeLayer.changed())
+
     return () => {
+      unsubscribeContours()
       legTool.dispose()
       draw.dispose()
       pointer?.dispose()

@@ -32,7 +32,21 @@ export interface LegStyleContext {
   rotation: () => number
   /** Leg to show at full strength with the rest of the course faded; null = no fading. */
   highlightLeg: () => { startId: string; endId: string } | null
+  /** Detected contour crossings of a route path (page mm), once known. */
+  crossings: (path: number[][]) => { points: number[][]; ignored: number[][] } | null
 }
+
+/** Brown crossing that was not counted (knoll, text, earth bank). */
+const IGNORED_CROSSING_STYLE = new Style({
+  image: new Circle({ radius: 3, fill: new Fill({ color: 'white' }), stroke: new Stroke({ color: '#a1a1aa', width: 1.5 }) }),
+  zIndex: 3,
+})
+
+/** Tick marking a detected contour crossing on the hovered route. */
+const CROSSING_STYLE = new Style({
+  image: new Circle({ radius: 3.5, fill: new Fill({ color: 'white' }), stroke: new Stroke({ color: '#b45309', width: 2 }) }),
+  zIndex: 3,
+})
 
 /** Opacity of the course outside the highlighted leg. */
 const FADED = 0.35
@@ -275,6 +289,17 @@ export function createLegLayers(ctx: LegStyleContext) {
         const handle = routePointStyle(color, 'point')
         handle.setGeometry(new MultiPoint(coords.slice(1, -1)))
         styles.push(handle)
+      }
+      // Hovered: show where contours were counted, so the estimate can be checked.
+      const crossings = hovered ? ctx.crossings(coords) : null
+      for (const [points, style] of [
+        [crossings?.points, CROSSING_STYLE],
+        [crossings?.ignored, IGNORED_CROSSING_STYLE],
+      ] as const) {
+        if (!points?.length) continue
+        const ticks = style.clone()
+        ticks.setGeometry(new MultiPoint(points))
+        styles.push(ticks)
       }
       const at = labelPositions(resolution).get(String(feature.getId()))
       if (at) styles.push(routeLabel(formatDistance(mmToGround(lineLength(coords), ctx.originalScale())), at, color))

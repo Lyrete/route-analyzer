@@ -1,13 +1,23 @@
 import { XIcon } from 'lucide-react'
-import { useMemo } from 'react'
+import { useId, useMemo, useState } from 'react'
 import { LegExportDialog } from '@/components/LegExportDialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { courseLegs } from '@/geo/course'
-import { compareRoutes } from '@/geo/leg'
+import { type ClimbEstimate, climbEstimate } from '@/geo/contours'
+import { compareRoutes, routePath } from '@/geo/leg'
 import { formatDistance } from '@/geo/scale'
-import { type LegSelection, legRoutes, selectLegEnd, selectLegStart, useMapStore } from '@/state/store'
+import { type CrossingsResult, useContourCrossings } from '@/hooks/useContourCrossings'
+import {
+  type LegSelection,
+  legRoutes,
+  selectLegEnd,
+  selectLegHeight,
+  selectLegStart,
+  useMapStore,
+} from '@/state/store'
 
 const FREE = 'free'
 const legValue = (sel: LegSelection) => (sel.kind === 'free' ? FREE : `${sel.startId}:${sel.endId}`)
@@ -36,6 +46,14 @@ export function LegPanel() {
   const removeRoute = useMapStore((s) => s.removeRoute)
   const setHoveredRoute = useMapStore((s) => s.setHoveredRoute)
   const clearLeg = useMapStore((s) => s.clearLeg)
+
+  const contourInterval = useMapStore((s) => s.contourInterval)
+  const legHeight = useMapStore(selectLegHeight)
+  const paths = useMemo(
+    () => (start && end ? routes.map((r) => ({ id: r.id, path: routePath(start, r.waypoints, end) })) : []),
+    [routes, start, end],
+  )
+  const crossings = useContourCrossings(paths)
 
   const comparison = useMemo(
     () => (start && end ? compareRoutes(routes, start, end, originalScale) : null),
@@ -98,6 +116,8 @@ export function LegPanel() {
         </p>
       )}
 
+      {comparison && comparison.routes.length > 0 && <HeightFields />}
+
       {comparison && comparison.routes.length > 0 && (
         <ul className="flex flex-col gap-1">
           {comparison.routes.map((stats) => {
@@ -134,6 +154,7 @@ export function LegPanel() {
                     )}
                     <span>+{pct(stats.overStraight)} vs straight</span>
                   </div>
+                  <ClimbLine result={crossings[route.id]} interval={contourInterval} dh={legHeight} />
                 </div>
                 <Button
                   size="icon-xs"
@@ -149,5 +170,96 @@ export function LegPanel() {
         </ul>
       )}
     </section>
+  )
+}
+
+function ClimbLine({ result, interval, dh }: { result: CrossingsResult; interval: number; dh: number | null }) {
+  if (result === 'failed') return <span className="text-xs text-muted-foreground">Contours: not available</span>
+  if (!result || result === 'pending') return <span className="text-xs text-muted-foreground">Contours…</span>
+  const count = result.points.length
+  const est: ClimbEstimate = climbEstimate(count, interval, dh)
+  const m = (v: number) => `${Number(v.toFixed(1))} m`
+  return (
+    <span
+      className="text-xs text-muted-foreground tabular-nums"
+      title="Approximate: counts brown lines the route crosses. Knolls, brown text and earth banks are ignored where recognised; form lines count as full contours."
+    >
+      ≈ {count} {count === 1 ? 'contour' : 'contours'} ({m(est.total)} up + down)
+      {result.ignored.length > 0 && `, ${result.ignored.length} ignored`}
+      {est.climb !== undefined && est.descent !== undefined && (
+        <span className={est.inconsistent ? 'text-destructive' : 'text-foreground'}>
+          {' '}
+          ↑ {m(est.climb)} ↓ {m(est.descent)}
+        </span>
+      )}
+    </span>
+  )
+}
+
+/** Parses a typed number ("2,5" too); null when empty or invalid. */
+function parseNumber(text: string): number | null {
+  const n = Number(text.trim().replace(',', '.'))
+  return text.trim() === '' || !Number.isFinite(n) ? null : n
+}
+
+/** The selected leg's height difference and the map's contour interval. */
+function HeightFields() {
+  const id = useId()
+  const legHeight = useMapStore(selectLegHeight)
+  const setLegHeight = useMapStore((s) => s.setLegHeight)
+  const contourInterval = useMapStore((s) => s.contourInterval)
+  const setContourInterval = useMapStore((s) => s.setContourInterval)
+  const checkpoint = useMapStore((s) => s.checkpoint)
+
+  // Local text, so partial input like "-" or "2," can be typed.
+  const [dhText, setDhText] = useState(legHeight == null ? '' : String(legHeight))
+  const [intervalText, setIntervalText] = useState(String(contourInterval))
+  // Follow store changes (another leg, undo, a new map), but not our own while typing.
+  const [seen, setSeen] = useState({ legHeight, contourInterval })
+  if (seen.legHeight !== legHeight || seen.contourInterval !== contourInterval) {
+    setSeen({ legHeight, contourInterval })
+    if (parseNumber(dhText) !== legHeight) setDhText(legHeight == null ? '' : String(legHeight))
+    if (parseNumber(intervalText) !== contourInterval) setIntervalText(String(contourInterval))
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+      <label htmlFor={`${id}-dh`} className="flex items-center gap-1.5">
+        <span className="text-muted-foreground" title="Finish minus start, e.g. -5 for a leg that goes down 5 m">
+          Height diff.
+        </span>
+        <Input
+          id={`${id}-dh`}
+          className="h-7 w-16 px-2 text-xs md:text-xs"
+          inputMode="decimal"
+          placeholder="?"
+          value={dhText}
+          // One undo step per edit, not per keystroke.
+          onFocus={checkpoint}
+          onChange={(e) => {
+            setDhText(e.target.value)
+            const n = parseNumber(e.target.value)
+            if (n !== null || e.target.value.trim() === '') setLegHeight(n, { record: false })
+          }}
+        />
+        m
+      </label>
+      <label htmlFor={`${id}-interval`} className="flex items-center gap-1.5">
+        <span className="text-muted-foreground">Contour interval</span>
+        <Input
+          id={`${id}-interval`}
+          className="h-7 w-14 px-2 text-xs md:text-xs"
+          inputMode="decimal"
+          value={intervalText}
+          onChange={(e) => {
+            setIntervalText(e.target.value)
+            const n = parseNumber(e.target.value)
+            if (n !== null && n > 0) setContourInterval(n)
+          }}
+          onBlur={() => setIntervalText(String(contourInterval))}
+        />
+        m
+      </label>
+    </div>
   )
 }

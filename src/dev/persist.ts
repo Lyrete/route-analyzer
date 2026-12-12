@@ -59,6 +59,7 @@ function sessionOf(s: MapState): Session | null {
       freeLeg: s.freeLeg,
       selectedLeg: s.selectedLeg,
       routes: s.routes,
+      legHeights: s.legHeights,
       measurements: s.measurements,
     },
     past: s.past,
@@ -78,6 +79,7 @@ const WATCHED = [
   'freeLeg',
   'selectedLeg',
   'routes',
+  'legHeights',
   'measurements',
   'past',
   'future',
@@ -94,7 +96,8 @@ interface LegacyContent {
 /** Turns a legacy session's leg into the free leg; its undo history is dropped. */
 function migrate(session: Session): Session {
   const content = session.content as EditSnapshot | LegacyContent
-  if (!('leg' in content)) return session
+  // Sessions saved before leg heights existed lack them.
+  if (!('leg' in content)) return { ...session, content: { ...content, legHeights: content.legHeights ?? {} } }
   const find = (id: string | null) => content.controls.find((c) => c.id === id) ?? null
   const start = find(content.leg.startId)
   const end = find(content.leg.endId)
@@ -105,6 +108,7 @@ function migrate(session: Session): Session {
       freeLeg: { start, end },
       selectedLeg: { kind: 'free' },
       routes: start && end ? content.routes.map((r) => ({ ...r, fromId: start.id, toId: end.id })) : [],
+      legHeights: {},
       measurements: content.measurements,
     },
     past: [],

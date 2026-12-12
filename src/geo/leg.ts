@@ -47,6 +47,13 @@ function sliceLine(coords: readonly Coord[], from: number, to: number): Coord[] 
   return out
 }
 
+/** Point at distance `d` along a polyline (clamped to its ends). */
+export function pointAt(coords: readonly Coord[], d: number): Coord | null {
+  if (coords.length === 0) return null
+  const at = Math.max(0, Math.min(d, lineLength(coords)))
+  return sliceLine(coords, at, at)[0] ?? coords[0]
+}
+
 /** Point halfway along a polyline (for labels). */
 export function midpoint(coords: readonly Coord[]): Coord | null {
   if (coords.length === 0) return null

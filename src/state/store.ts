@@ -1,5 +1,6 @@
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist'
 import { create } from 'zustand'
+import { DEFAULT_CONTOUR_INTERVAL, detectContourInterval } from '@/geo/contours'
 import { DEFAULT_SCALE, MM_PER_PT } from '@/geo/scale'
 import { analyzePage, type PageAnalysis } from '@/pdf/analyzePage'
 import { detectScale, getPageText, type ScaleCandidate } from '@/pdf/detectScale'
@@ -80,6 +81,8 @@ interface MapState {
   originalScale: number
   /** Scale to work / print at; null = same as original. */
   targetScale: number | null
+  /** Contour interval in metres (from the map text, or a default). */
+  contourInterval: number
 
   tool: Tool
   measurements: Measurement[]
@@ -90,6 +93,8 @@ interface MapState {
   selectedLeg: LegSelection
   /** Routes of every leg; each names its leg's controls. */
   routes: Route[]
+  /** Height difference (finish minus start, m) of legs, by `legKey`, where the user gave one. */
+  legHeights: Record<string, number>
   hoveredRouteId: string | null
 
   /** Undo history of the editable content (controls, leg, routes, measurements). */
@@ -106,6 +111,9 @@ interface MapState {
   setOriginalScale: (scale: number) => void
   closeScalePrompt: () => void
   setTargetScale: (scale: number | null) => void
+  setContourInterval: (interval: number) => void
+  /** Height difference of the selected leg; null = unknown. */
+  setLegHeight: (dh: number | null, opts?: EditOptions) => void
   setTool: (tool: Tool) => void
   setRendering: (rendering: boolean) => void
   addMeasurement: (coords: number[][]) => void
@@ -147,6 +155,7 @@ export interface EditSnapshot {
   freeLeg: FreeLeg
   selectedLeg: LegSelection
   routes: Route[]
+  legHeights: Record<string, number>
   measurements: Measurement[]
 }
 
@@ -155,6 +164,7 @@ const snapshotOf = (s: MapState): EditSnapshot => ({
   freeLeg: s.freeLeg,
   selectedLeg: s.selectedLeg,
   routes: s.routes,
+  legHeights: s.legHeights,
   measurements: s.measurements,
 })
 
@@ -167,6 +177,7 @@ const EMPTY_PAGE_CONTENT = {
   freeLeg: { start: null, end: null } as FreeLeg,
   selectedLeg: FREE as LegSelection,
   routes: [],
+  legHeights: {},
   hoveredRouteId: null,
   past: [],
   future: [],
@@ -202,6 +213,7 @@ export const useMapStore = create<MapState>()((set, get) => {
   error: null,
   originalScale: DEFAULT_SCALE,
   targetScale: null,
+  contourInterval: DEFAULT_CONTOUR_INTERVAL,
   tool: 'pan',
   historyVersion: 0,
   ...EMPTY_PAGE_CONTENT,
@@ -245,6 +257,7 @@ export const useMapStore = create<MapState>()((set, get) => {
         pageSizeMm: [viewport.width * MM_PER_PT, viewport.height * MM_PER_PT],
         analysis,
         scaleCandidates,
+        contourInterval: detectContourInterval(text) ?? DEFAULT_CONTOUR_INTERVAL,
         ...EMPTY_PAGE_CONTENT,
         loading: false,
         loadingStage: null,
@@ -263,6 +276,14 @@ export const useMapStore = create<MapState>()((set, get) => {
   },
   closeScalePrompt: () => set({ scalePromptOpen: false }),
   setTargetScale: (targetScale) => set({ targetScale }),
+  setContourInterval: (contourInterval) => set({ contourInterval }),
+  setLegHeight: (dh, opts) =>
+    edit((s) => {
+      const ids = selectLegIds(s)
+      if (!ids) return {}
+      const { [legKey(ids)]: _old, ...rest } = s.legHeights
+      return { legHeights: dh == null ? rest : { ...rest, [legKey(ids)]: dh } }
+    }, opts?.record),
   setTool: (tool) => set({ tool }),
   setRendering: (rendering) => set({ rendering }),
   addMeasurement: (coords) =>
@@ -394,6 +415,14 @@ const legControl = (s: LegContent, role: LegRole) => {
 export const selectLegStart = (s: LegContent) => legControl(s, 'start')?.coord ?? null
 /** Centre of the selected leg's end control, or null. */
 export const selectLegEnd = (s: LegContent) => legControl(s, 'end')?.coord ?? null
+
+export const legKey = (ids: { startId: string; endId: string }) => `${ids.startId}:${ids.endId}`
+
+/** Height difference of the selected leg, or null when unknown. */
+export function selectLegHeight(s: LegContent & Pick<MapState, 'legHeights'>): number | null {
+  const ids = selectLegIds(s)
+  return ids ? (s.legHeights[legKey(ids)] ?? null) : null
+}
 
 export const isLegRoute = (r: Route, ids: { startId: string; endId: string }) =>
   r.fromId === ids.startId && r.toId === ids.endId

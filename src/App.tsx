@@ -8,6 +8,7 @@ import { MapOverlay } from '@/components/MapOverlay'
 import { MeasurePanel } from '@/components/MeasurePanel'
 import { ScalePrompt } from '@/components/ScalePrompt'
 import { ScaleSettings } from '@/components/ScaleSettings'
+import { PrivacyInfo } from '@/components/PrivacyInfo'
 import { SupportLink } from '@/components/SupportLink'
 import { ThemeToggle } from '@/components/ThemeToggle'
 import { UploadButton } from '@/components/UploadButton'
@@ -82,8 +83,11 @@ export default function App() {
         >
           <MapView key={mapKey} />
           <MapControls />
-          {/* Not needed while developing. */}
-          {!import.meta.env.DEV && <SupportLink />}
+          <div className="absolute bottom-3 left-3 flex items-center gap-2">
+            <PrivacyInfo />
+            {/* Not needed while developing. */}
+            {!import.meta.env.DEV && <SupportLink />}
+          </div>
           <MapOverlay />
           {dragging && (
             <div className="pointer-events-none absolute inset-2 flex items-center justify-center rounded-lg border-2 border-dashed border-primary/60 bg-background/60 text-sm font-medium">

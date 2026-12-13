@@ -266,7 +266,14 @@ const OUTLINE_MM = 0.4
  * across gaps up to about twice this (page mm); gates (0.3 mm and up) stay open.
  */
 const WALL_CLOSE_MM = 0.18
-/** Under the course overprint, walls on both sides of a line within this (page mm) are joined across it. */
+/**
+ * Under the course overprint, a wall's two visible ends are joined across a hidden gap up to this
+ * long (page mm: a line crossing a wall at a shallow angle, or a circle curving along one, hides a
+ * long stretch of it), the way between them leaving the overprint for at most `COURSE_WALL_REACH_MM`.
+ */
+const COURSE_WALL_HIDDEN_MM = 5
+/** Wall pieces at least this big (page mm) are joined; smaller ones are specks. */
+const COURSE_WALL_PIECE_MM = 0.5
 const COURSE_WALL_REACH_MM = 0.6
 /** A wall's direction is taken from its pixels this near (page mm); its other end lies this near its line. */
 const WALL_DIRECTION_MM = 0.5
@@ -299,8 +306,9 @@ export function rasterTerrain(image: MapImage, opts: RasterOptions): { grid: Ter
   const impassableArea = mask(cls, (c) => c === Terrain.Impassable)
   const solidArea = opening(impassableArea, width, height, mmPx(AREA_MIN_MM) / 2)
   const dark = (i: number) => {
-    const hi = Math.max(rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2])
-    return cls[i] === BLACK || (hi <= DARK_MAX && hi - Math.min(rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2]) <= DARK_MAX_CHROMA)
+    const [r, g, b] = [rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2]]
+    const hi = Math.max(r, g, b)
+    return cls[i] === BLACK || (hi <= DARK_MAX && hi - Math.min(r, g, b) <= DARK_MAX_CHROMA)
   }
   // Magnetic north lines aren't on the ground. Black or blue, but printed under other colours
   // they take theirs: any thin line may be one.
@@ -325,16 +333,31 @@ export function rasterTerrain(image: MapImage, opts: RasterOptions): { grid: Ter
     else cls[i] = OVERLAY
   }
   // Small black drawings (point symbols, letters, where a cross's strokes meet) aren't walls.
+  const touchesPurple = (pixels: number[]) =>
+    pixels.some((p) => {
+      const x = p % width
+      for (let dy = -2; dy <= 2; dy++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          const q = p + dy * width + dx
+          if (x + dx >= 0 && x + dx < width && q >= 0 && q < n && cls[q] === PURPLE) return true
+        }
+      }
+      return false
+    })
+  const small = (size: [number, number]) => Math.max(size[0], size[1]) * pxMm < SMALL_BLACK_MM
+  /** Uncrossable pieces the overprint may have cut off a wall: walls if they're joined to one under it. */
+  const stubs = new Uint8Array(n)
   forEachComponent(wall, width, height, (pixels, size) => {
-    const small = Math.max(size[0], size[1]) * pxMm < SMALL_BLACK_MM
+    const drawing = small(size)
+    if (drawing && touchesPurple(pixels)) for (const p of pixels) stubs[p] = 1
     for (const p of pixels) {
-      if (!small) cls[p] = Terrain.Impassable | LINE_FLAG
+      if (!drawing) cls[p] = Terrain.Impassable | LINE_FLAG
       else thin[p] = 1
     }
   })
   forEachComponent(thin, width, height, (pixels, size) => {
-    const small = Math.max(size[0], size[1]) * pxMm < SMALL_BLACK_MM
-    for (const p of pixels) cls[p] = small ? OVERLAY : Terrain.ThinBarrier | LINE_FLAG
+    const drawing = small(size)
+    for (const p of pixels) cls[p] = drawing ? OVERLAY : Terrain.ThinBarrier | LINE_FLAG
   })
   opts.onStep?.('black', cls)
   // 5. Purple: the course overprint is filled in; everything else is out of bounds.
@@ -379,7 +402,7 @@ export function rasterTerrain(image: MapImage, opts: RasterOptions): { grid: Ter
     if (!overlay[i] || walls[i] || !closedWalls[i]) continue
     cls[i] = (closedUncrossable[i] ? Terrain.Impassable : Terrain.ThinBarrier) | LINE_FLAG
   }
-  if (opts.course) joinWallsUnderCourse(cls, nearCourse, dilate(numbers, width, height, mmPx(NUMBER_HIDES_MM)), image, opts.course)
+  if (opts.course) joinWallsUnderCourse(cls, stubs, nearCourse, dilate(numbers, width, height, mmPx(NUMBER_HIDES_MM)), image, opts.course)
 
   opts.onStep?.('filled', cls)
   const deck = stripes && deckArea(stripes, black, nearCourse, width, height, pxMm)
@@ -1079,37 +1102,46 @@ function courseMask(purple: Uint8Array, dark: Uint8Array, image: MapImage, cours
  * becomes wall. A line running along a narrow passage has its walls beside it, not across, so
  * the passage stays open.
  */
-function joinWallsUnderCourse(cls: Uint8Array, covered: Uint8Array, nearNumbers: Uint8Array, image: MapImage, course: CourseShape) {
-  const walls = cls.map((c) => c & LINE_FLAG)
+function joinWallsUnderCourse(
+  cls: Uint8Array,
+  stubs: Uint8Array,
+  covered: Uint8Array,
+  nearNumbers: Uint8Array,
+  image: MapImage,
+  course: CourseShape,
+) {
   const { width, height, toMap } = image
-  const [a, b, c, d, e, f] = toMap
-  const det = a * d - b * c
-  const pxMm = Math.sqrt(Math.abs(det))
+  const pxMm = Math.sqrt(Math.abs(toMap[0] * toMap[3] - toMap[1] * toMap[2]))
+  // Pieces of walls: specks (a wall's edge showing through the overprint) point nowhere.
+  const walls = new Uint8Array(cls.length)
+  forEachComponent(
+    cls.map((c) => c & LINE_FLAG),
+    width,
+    height,
+    (pixels, size) => {
+      if (Math.max(size[0], size[1]) * pxMm >= COURSE_WALL_PIECE_MM) for (const p of pixels) walls[p] = 1
+    },
+  )
+  // Stubs: short ends of walls past the overprint, taken for point symbols. Joined to a wall
+  // (never just to each other) they're walls again.
+  const stubOf = new Int32Array(cls.length).fill(-1)
+  const stubPixels: number[][] = []
+  forEachComponent(
+    stubs.map((v, i) => (v && !(cls[i] & LINE_FLAG) ? 1 : 0)),
+    width,
+    height,
+    (pixels, size) => {
+      if (Math.max(size[0], size[1]) * pxMm < COURSE_WALL_PIECE_MM) return
+      for (const p of pixels) stubOf[p] = stubPixels.length
+      stubPixels.push(pixels)
+    },
+  )
+  /** First only uncrossable walls are joined, looking past crossable ones (an area's edge beside a wall). */
+  let uncrossableOnly = true
+  const solid = (p: number) =>
+    stubOf[p] >= 0 || (walls[p] === 1 && (!uncrossableOnly || (cls[p] & ~LINE_FLAG) === Terrain.Impassable))
+  const used = new Set<number>()
   const reach = COURSE_WALL_REACH_MM / pxMm
-  const { controls, radius } = course
-  const last = controls.length - 1
-  /** Unit vector across the nearest course line or circle at `p` (page mm). */
-  const across = (p: Coord): Coord | null => {
-    let best = Infinity
-    let n: Coord | null = null
-    controls.forEach((ctl, k) => {
-      if (k === 0 || k === last) return
-      const dx = p[0] - ctl[0]
-      const dy = p[1] - ctl[1]
-      const r = Math.hypot(dx, dy)
-      if (r && Math.abs(r - radius) < best) [best, n] = [Math.abs(r - radius), [dx / r, dy / r]]
-    })
-    for (let k = 1; k < controls.length; k++) {
-      const dist = segmentDistance(p, controls[k - 1], controls[k])
-      if (dist < best) {
-        const ux = controls[k][0] - controls[k - 1][0]
-        const uy = controls[k][1] - controls[k - 1][1]
-        const l = Math.hypot(ux, uy) || 1
-        ;[best, n] = [dist, [-uy / l, ux / l]]
-      }
-    }
-    return best <= COURSE_TOLERANCE_MM + OUTLINE_MM ? n : null
-  }
   const numberReach = (NUMBER_SIZE_ROOM * (course.numberHeight ?? NUMBER_HEIGHT_MM)) / pxMm
   /**
    * The first wall pixel within reach in a direction, or -1. With `under`, the way may run up to
@@ -1121,33 +1153,31 @@ function joinWallsUnderCourse(cls: Uint8Array, covered: Uint8Array, nearNumbers:
       const px = Math.floor(x + dx * t)
       const py = Math.floor(y + dy * t)
       if (px < 0 || py < 0 || px >= width || py >= height) return -1
-      if (walls[py * width + px]) return py * width + px
+      if (solid(py * width + px)) return py * width + px
       if (under && !under[py * width + px] && (outside += 0.5) > reach) return -1
     }
     return -1
   }
   const near = Math.ceil(WALL_DIRECTION_MM / pxMm)
-  /** Whether `q` lies on the line of the wall at `p` (one wall cut by the course, not two). */
-  const inLine = (p: number, q: number) => {
+  /** The wall near `p`: its centre and direction (from its pixels within `near`). */
+  const wallAt = (p: number) => {
     const px = p % width
     const py = (p - px) / width
     let sx = 0
     let sy = 0
-    let k = 0
     const own: Coord[] = []
     for (let dy = -near; dy <= near; dy++) {
       for (let dx = -near; dx <= near; dx++) {
         const x = px + dx
         const y = py + dy
-        if (x < 0 || y < 0 || x >= width || y >= height || !walls[y * width + x]) continue
+        if (x < 0 || y < 0 || x >= width || y >= height || !solid(y * width + x)) continue
         own.push([x, y])
         sx += x
         sy += y
-        k++
       }
     }
-    const mx = sx / k
-    const my = sy / k
+    const mx = sx / own.length
+    const my = sy / own.length
     let sxx = 0
     let syy = 0
     let sxy = 0
@@ -1156,38 +1186,47 @@ function joinWallsUnderCourse(cls: Uint8Array, covered: Uint8Array, nearNumbers:
       syy += (y - my) ** 2
       sxy += (x - mx) * (y - my)
     }
-    const t = 0.5 * Math.atan2(2 * sxy, sxx - syy)
+    return { mx, my, t: 0.5 * Math.atan2(2 * sxy, sxx - syy) }
+  }
+  /** Whether pixel `q` lies on the line of wall `a` (one wall cut by the course, not two). */
+  const inLine = (a: ReturnType<typeof wallAt>, q: number) => {
     const qx = q % width
     const qy = (q - qx) / width
-    const off = Math.abs((qx - mx) * Math.sin(t) - (qy - my) * Math.cos(t))
-    return off <= WALL_IN_LINE_MM / pxMm + WALL_IN_LINE_SLOPE * Math.hypot(qx - mx, qy - my)
+    const off = Math.abs((qx - a.mx) * Math.sin(a.t) - (qy - a.my) * Math.cos(a.t))
+    return off <= WALL_IN_LINE_MM / pxMm + WALL_IN_LINE_SLOPE * Math.hypot(qx - a.mx, qy - a.my)
   }
-  for (let i = 0; i < cls.length; i++) {
-    if ((!covered[i] && !nearNumbers[i]) || walls[i]) continue
-    const x = (i % width) + 0.5
-    const y = Math.floor(i / width) + 0.5
-    const n = across([a * x + c * y + e, b * x + d * y + f])
-    // Across a course line or circle; under control numbers, along any axis.
-    let axes: Coord[] = nearNumbers[i] ? AXES : []
-    if (n) {
-      // Map direction → pixel direction (inverse of the linear part).
-      const pdx = (d * n[0] - c * n[1]) / det
-      const pdy = (-b * n[0] + a * n[1]) / det
-      const l = Math.hypot(pdx, pdy) || 1
-      axes = [[pdx / l, pdy / l]]
-    }
-    // Under a number a wall may be hidden for the number's whole size, as long as all of the gap is.
-    const [far, under] = n ? [reach, undefined] : [numberReach, nearNumbers]
-    for (const [ux, uy] of axes) {
-      const one = wallAlong(x, y, ux, uy, far, under)
-      const other = one < 0 ? -1 : wallAlong(x, y, -ux, -uy, far, under)
-            if (other < 0 || !inLine(one, other) || !inLine(other, one)) continue
-      // The weaker of the two: a wall that meets a fence under the line is crossable there.
-      const kinds = [cls[one] & ~LINE_FLAG, cls[other] & ~LINE_FLAG]
-      cls[i] = (kinds.every((k) => k === Terrain.Impassable) ? Terrain.Impassable : Terrain.ThinBarrier) | LINE_FLAG
-      break
+  /** Whether (x, y) lies on the join between two walls' centres: the hidden wall is a line, not a band. */
+  const onJoin = (x: number, y: number, a: ReturnType<typeof wallAt>, b: ReturnType<typeof wallAt>) => {
+    const l = Math.hypot(b.mx - a.mx, b.my - a.my) || 1
+    return Math.abs((x - a.mx) * (b.my - a.my) - (y - a.my) * (b.mx - a.mx)) / l <= WALL_IN_LINE_MM / pxMm
+  }
+  // Where the overprint covers a wall (course lines at any angle, circles, the start and finish,
+  // numbers) its two visible ends are joined, along any axis, as long as all of the gap is hidden.
+  const hidden = covered.slice()
+  for (let i = 0; i < hidden.length; i++) if (nearNumbers[i]) hidden[i] = 1
+  const far = Math.max(numberReach, COURSE_WALL_HIDDEN_MM / pxMm)
+  for (const pass of [true, false]) {
+    uncrossableOnly = pass
+    for (let i = 0; i < cls.length; i++) {
+      // Already a wall, or impassable (a building under the line): joining could only weaken it.
+      if (!hidden[i] || cls[i] & LINE_FLAG || cls[i] === Terrain.Impassable) continue
+      const x = (i % width) + 0.5
+      const y = Math.floor(i / width) + 0.5
+      for (const [ux, uy] of AXES) {
+        const one = wallAlong(x, y, ux, uy, far, hidden)
+        const other = one < 0 ? -1 : wallAlong(x, y, -ux, -uy, far, hidden)
+        if (other < 0 || (stubOf[one] >= 0 && stubOf[other] >= 0)) continue
+        const [a, b] = [wallAt(one), wallAt(other)]
+        if (!inLine(a, other) || !inLine(b, one) || !onJoin(x, y, a, b)) continue
+        // The weaker of the two: a wall that meets a fence under the line is crossable there.
+        const kind = (p: number) => (stubOf[p] >= 0 ? Terrain.Impassable : cls[p] & ~LINE_FLAG)
+        cls[i] = (kind(one) === Terrain.Impassable && kind(other) === Terrain.Impassable ? Terrain.Impassable : Terrain.ThinBarrier) | LINE_FLAG
+        for (const p of [one, other]) if (stubOf[p] >= 0) used.add(stubOf[p])
+        break
+      }
     }
   }
+  for (const k of used) for (const p of stubPixels[k]) cls[p] = Terrain.Impassable | LINE_FLAG
 }
 
 function segmentDistance(p: Coord, a: Coord, b: Coord): number {

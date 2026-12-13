@@ -76,6 +76,31 @@ describe('rasterTerrain', () => {
     expect(findPath(costGrid(grid, 3), cellAt(grid, [3, 5]), cellAt(grid, [7, 5]))).toBeNull()
   })
 
+  it("doesn't let a course line crossing a wall at a shallow angle cut a gap in it", () => {
+    const { map, rect, paint } = image(16)
+    rect(4.84, 0, 5.16, SIZE_MM, BLACK)
+    // Leg line 0.35 mm wide at 25° to the wall: it hides about 2 mm of it.
+    const [a, b]: Coord[] = [[3.13, 1], [6.87, 9]]
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1])
+    paint((x, y) => Math.abs((x - a[0]) * (b[1] - a[1]) - (y - a[1]) * (b[0] - a[0])) / len <= 0.175, PURPLE)
+    const course = { controls: [a, b], radius: 0.5, startRadius: 0.5, finishRadius: 0.5 }
+    const { grid } = rasterTerrain(map, { ...OPTS, course })
+    expect(findPath(costGrid(grid, 3), cellAt(grid, [3, 5]), cellAt(grid, [7, 5]))).toBeNull()
+  })
+
+  it('keeps the end of a wall past a control circle', () => {
+    const { map, rect, paint } = image(16)
+    rect(4.84, 1, 5.16, 7.4, BLACK) // wall ending 0.8 mm past the circle
+    const ctl: Coord = [5, 5]
+    paint((x, y) => Math.abs(Math.hypot(x - ctl[0], y - ctl[1]) - 1.5) <= 0.175, PURPLE)
+    const course = { controls: [[1, 1], ctl, [9, 1]] as Coord[], radius: 1.5, startRadius: 0.5, finishRadius: 0.5 }
+    const { grid } = rasterTerrain(map, { ...OPTS, course })
+    expect(grid.cells[cellAt(grid, [5, 7])]).toBe(Terrain.Impassable)
+    // Across where the ring covers the wall: around its end (~2.9 mm), not straight through (2 mm).
+    const path = findPath(costGrid(grid, 3), cellAt(grid, [4, 6.5]), cellAt(grid, [6, 6.5]))!
+    expect(path.costs.at(-1)! / grid.pxPerMm).toBeGreaterThan(2.5)
+  })
+
   it('keeps other purple as out-of-bounds, closing hatching into an area', () => {
     const { map, paint } = image(16)
     // Cross-hatching (0.25 mm lines, 0.9 mm apart) in two areas with a 0.8 mm road between them.

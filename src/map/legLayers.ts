@@ -36,6 +36,10 @@ export interface LegStyleContext {
   highlightLeg: () => { startId: string; endId: string } | null
   /** Detected contour crossings of a route path (page mm), once known. */
   crossings: (path: number[][]) => { points: number[][]; ignored: number[][] } | null
+  /** Label of a route given its formatted length; null hides it. Default: the length. */
+  routeLabel?: (routeId: string, length: string) => string | null
+  /** Show a hovered route's points (they can be dragged). Default: true. */
+  routeHandles?: boolean
 }
 
 /** Brown crossing that was not counted (knoll, text, earth bank). */
@@ -212,9 +216,15 @@ export function createLegLayers(ctx: LegStyleContext) {
     },
   })
 
+  const labelText = (id: string, coords: number[][]) => {
+    const length = formatDistance(mmToGround(lineLength(coords), ctx.originalScale()))
+    return ctx.routeLabel ? ctx.routeLabel(id, length) : length
+  }
+
   // Length labels sit beside their route, clear of every line, control and other label.
   // Placed together in screen pixels; recomputed when the view or the content changes.
   let labelCache: { key: string; positions: Map<string, number[]> } | null = null
+  let labelRevision = 0
   const labelPositions = (resolution: number) => {
     const rotation = ctx.rotation()
     const key = [
@@ -225,15 +235,18 @@ export function createLegLayers(ctx: LegStyleContext) {
       controlSource.getRevision(),
       ctx.originalScale(),
       ctx.targetScale(),
+      labelRevision,
     ].join('|')
     if (labelCache?.key === key) return labelCache.positions
     const toScreen = (p: number[]) => rotatePoint(p, -rotation).map((v) => v / resolution)
     const toMap = (s: number[]) => rotatePoint([s[0] * resolution, s[1] * resolution], rotation)
     // In list order, so labels don't swap places as routes change.
     const features = routeSource.getFeatures().sort((a, b) => (a.get('order') as number) - (b.get('order') as number))
-    const routes = features.map((f) => {
+    const routes = features.flatMap((f) => {
       const coords = (f.getGeometry() as LineString).getCoordinates()
-      return { id: String(f.getId()), coords, screen: coords.map(toScreen) }
+      const id = String(f.getId())
+      const text = labelText(id, coords)
+      return text ? [{ id, coords, text, screen: coords.map(toScreen) }] : []
     })
     const sizes = overprintSizes(ctx)
     const placed = placeLabels(
@@ -243,7 +256,7 @@ export function createLegLayers(ctx: LegStyleContext) {
         .map((r) => ({
           id: r.id,
           path: r.screen,
-          width: labelWidth(formatDistance(mmToGround(lineLength(r.coords), ctx.originalScale()))),
+          width: labelWidth(r.text),
           height: LABEL_HEIGHT,
         })),
       {
@@ -275,7 +288,7 @@ export function createLegLayers(ctx: LegStyleContext) {
         new Style({ stroke: new Stroke({ color, width }), zIndex: hovered ? 1 : 0 }),
       ]
       // Hovered: show the route's own points, so it is clear what can be dragged.
-      if (hovered && coords.length > 2) {
+      if (hovered && ctx.routeHandles !== false && coords.length > 2) {
         const handle = routePointStyle(color, 'point')
         handle.setGeometry(new MultiPoint(coords.slice(1, -1)))
         styles.push(handle)
@@ -291,8 +304,10 @@ export function createLegLayers(ctx: LegStyleContext) {
         ticks.setGeometry(new MultiPoint(points))
         styles.push(ticks)
       }
-      const at = labelPositions(resolution).get(String(feature.getId()))
-      if (at) styles.push(routeLabel(formatDistance(mmToGround(lineLength(coords), ctx.originalScale())), at, color))
+      const id = String(feature.getId())
+      const at = labelPositions(resolution).get(id)
+      const text = at && labelText(id, coords)
+      if (at && text) styles.push(routeLabel(text, at, color))
       return styles
     },
   })
@@ -376,6 +391,8 @@ export function createLegLayers(ctx: LegStyleContext) {
   }
 
   const refresh = () => {
+    // Label texts may have changed (they come from the context).
+    labelRevision++
     legLineLayer.changed()
     routeLayer.changed()
     controlLayer.changed()

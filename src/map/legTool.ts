@@ -23,6 +23,8 @@ export interface LegToolOptions extends LegStyleContext {
   addRoute: (waypoints: number[][]) => void
   isPointerOnMap: () => boolean
   onDrawingChange: (drawing: boolean) => void
+  /** Show the length of the route being drawn. Default: true. */
+  showLength?: boolean
 }
 
 /**
@@ -82,7 +84,7 @@ export function createLegTool(opts: LegToolOptions) {
     f.setStyle([
       new Style({ stroke: new Stroke({ color: 'rgba(255,255,255,0.9)', width: 5 }) }),
       new Style({ stroke: new Stroke({ color: PREVIEW_COLOR, width: 2, lineDash: [6, 4] }) }),
-      routeLabel(length, coords[coords.length - 1], PREVIEW_COLOR),
+      ...(opts.showLength === false ? [] : [routeLabel(length, coords[coords.length - 1], PREVIEW_COLOR)]),
     ])
     previewSource.addFeature(f)
   }
@@ -141,18 +143,22 @@ export function createLegTool(opts: LegToolOptions) {
     }
   })
 
+  /** Removes the last point; with none left, stops drawing. */
+  const undo = () => {
+    if (!drawing) return
+    if (waypoints.length === 0) reset()
+    else {
+      waypoints = waypoints.slice(0, -1)
+      render()
+    }
+  }
+
   const onKey = (e: KeyboardEvent) => {
     if (!interaction.getActive() || !drawing) return
     const target = e.target as HTMLElement | null
     if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
     if (e.key === 'Escape') reset()
-    else if (e.key === 'Backspace') {
-      if (waypoints.length === 0) reset()
-      else {
-        waypoints = waypoints.slice(0, -1)
-        render()
-      }
-    }
+    else if (e.key === 'Backspace') undo()
   }
   window.addEventListener('keydown', onKey)
 
@@ -162,6 +168,7 @@ export function createLegTool(opts: LegToolOptions) {
     /** Re-render the preview, e.g. after the pointer entered or left the map. */
     refresh: render,
     cancel: reset,
+    undo,
     dispose: () => window.removeEventListener('keydown', onKey),
   }
 }

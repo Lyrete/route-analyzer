@@ -25,3 +25,6 @@ dist-ssr
 
 # Folder to store IOF mapping guidelines, might be used for later processing but no need to commit
 guidelines
+
+# Game maps are local only for now
+public/game-maps/

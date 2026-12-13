@@ -3,6 +3,9 @@ import { type MapStandard, symbolEnlargement } from './standards'
 /** Overprint purple. */
 export const OVERPRINT_COLOR = '#a626ff'
 
+/** Route colours: distinct from the overprint purple and the measuring tool's rose. */
+export const ROUTE_COLORS = ['#2563eb', '#ea580c', '#16a34a', '#0891b2', '#ca8a04', '#7c3aed', '#92400e', '#475569']
+
 export type OverprintSizes = ReturnType<typeof overprintOnPage>
 
 /**

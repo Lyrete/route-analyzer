@@ -9,6 +9,7 @@ import {
   type StandardSource,
 } from '@/geo/standards'
 import { DEFAULT_SCALE, MM_PER_PT } from '@/geo/scale'
+import { ROUTE_COLORS } from '@/geo/symbols'
 import { analyzePage, type PageAnalysis } from '@/pdf/analyzePage'
 import { pageColourShares } from '@/pdf/detectStandard'
 import { detectScale, getPageText, type ScaleCandidate } from '@/pdf/detectScale'
@@ -54,9 +55,6 @@ export interface Route {
   /** Points between the start and end control, in page millimetres. */
   waypoints: number[][]
 }
-
-/** Route colours: distinct from the overprint purple and the measuring tool's rose. */
-export const ROUTE_COLORS = ['#2563eb', '#ea580c', '#16a34a', '#0891b2', '#ca8a04', '#7c3aed', '#92400e', '#475569']
 
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
 

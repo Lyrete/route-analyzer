@@ -19,6 +19,9 @@ import { DevReloadButton } from '@/dev/DevReloadButton'
 import { MapView } from '@/map/MapView'
 import { type Tool, useMapStore } from '@/state/store'
 
+// Dev: restore the last session and keep saving it (survives full reloads).
+if (import.meta.env.DEV) void import('./dev/persist').then((m) => m.startDevPersistence())
+
 export default function App() {
   const page = useMapStore((s) => s.page)
   const tool = useMapStore((s) => s.tool)

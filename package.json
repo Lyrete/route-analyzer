@@ -11,7 +11,8 @@
     "lint": "oxlint",
     "typecheck": "tsc -b",
     "test": "vitest --passWithNoTests",
-    "gen:palette": "bun scripts/generateIofPalette.ts"
+    "gen:palette": "bun scripts/generateIofPalette.ts",
+    "autoroute": "bun scripts/autoroute.ts"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.1",
@@ -30,6 +31,7 @@
     "zustand": "^5.1.0"
   },
   "devDependencies": {
+    "@napi-rs/canvas": "^1.2.1",
     "@tailwindcss/vite": "^4.3.5",
     "@types/culori": "^4.0.1",
     "@types/node": "^26.6.6",

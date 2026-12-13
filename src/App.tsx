@@ -17,6 +17,7 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { useUndoRedoShortcuts } from '@/hooks/useUndoRedoShortcuts'
 import { DevReloadButton } from '@/dev/DevReloadButton'
 import { MapView } from '@/map/MapView'
+import { setPendingView, snapshotCurrentView } from '@/map/viewHandoff'
 import { type Tool, useMapStore } from '@/state/store'
 
 // Dev: restore the last session and keep saving it (survives full reloads).
@@ -30,6 +31,12 @@ export default function App() {
   const [dragging, setDragging] = useState(false)
   // Dev: bumping the key rebuilds the OpenLayers map with the latest (hot-reloaded) code.
   const [mapKey, setMapKey] = useState(0)
+  const reloadMap = () => {
+    // Carry the view over to the new map.
+    setPendingView(snapshotCurrentView(), useMapStore.getState().page)
+    useMapStore.getState().setLegFocused(false)
+    setMapKey((k) => k + 1)
+  }
   useUndoRedoShortcuts()
 
   return (
@@ -62,7 +69,7 @@ export default function App() {
           </ToggleGroupItem>
         </ToggleGroup>
         <div className="ml-auto flex items-center gap-2">
-          {import.meta.env.DEV && page && <DevReloadButton onReload={() => setMapKey((k) => k + 1)} />}
+          {import.meta.env.DEV && page && <DevReloadButton onReload={reloadMap} />}
           {page && <UploadButton />}
           <ThemeToggle />
         </div>

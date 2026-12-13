@@ -11,8 +11,8 @@ const formatRoutes = (data: unknown) =>
   JSON.stringify(data, null, 2).replace(/\[\s+(-?[\d.]+),\s+(-?[\d.]+)\s+\]/g, '[$1, $2]') + '\n'
 
 /**
- * Dev only: lets the game admin (`/game/admin`) save route choices into
- * `public/game-maps/<map>.routes.json` (local files, not committed).
+ * Dev only: lets the game admin (`/game/admin`) save route choices and routing fixes into
+ * `public/game-maps/<map>.routes.json` and `<map>.routing.json` (local files, not committed).
  */
 function gameAdmin(): Plugin {
   return {
@@ -22,7 +22,7 @@ function gameAdmin(): Plugin {
       server.middlewares.use('/__game-admin/routes/', async (req, res, next) => {
         if (req.method !== 'PUT') return next()
         const name = decodeURIComponent((req.url ?? '').replace(/^\//, ''))
-        if (!/^[\w.-]+\.routes\.json$/.test(name)) {
+        if (!/^[\w.-]+\.(routes|routing)\.json$/.test(name)) {
           res.statusCode = 400
           return res.end('Bad file name')
         }

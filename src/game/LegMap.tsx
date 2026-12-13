@@ -15,6 +15,9 @@ import { createLegTool } from '@/map/legTool'
 import { createPdfBaseSource, createPdfDetailSource } from '@/map/pdfImageSource'
 import { type PointerTracker, trackPointerOnMap } from '@/map/pointer'
 import type { GameMapPage } from './mapPage'
+import { createFreeDraw, createOverlayLayer, type LegMapOverlay } from './overlays'
+
+export type { LegMapOverlay } from './overlays'
 
 export interface LegMapRoute {
   id: string
@@ -55,6 +58,12 @@ export interface LegMapProps {
   onRouteClick?: ((id: string) => void) | null
   /** Lets the user draw a route from the start to the end control. */
   drawing?: LegMapDrawing | null
+  /** Shapes drawn over the map (e.g. routing fixes); `highlightId` also applies to them. */
+  overlays?: readonly LegMapOverlay[]
+  /** Draw the overlays faded. */
+  overlaysFaded?: boolean
+  /** Free drawing of a line or polygon (replaces route drawing while set). */
+  freeDraw?: { type: 'LineString' | 'Polygon'; onDrawn: (coords: Coord[]) => void } | null
   /** Fit the routes, or only the leg (so the frame doesn't hint at the routes). */
   frame: 'routes' | 'leg'
   ref?: Ref<LegMapHandle>
@@ -86,6 +95,7 @@ export function LegMap(props: LegMapProps) {
     map: OlMap
     leg: ReturnType<typeof createLegLayers>
     legTool: ReturnType<typeof createLegTool>
+    overlays: ReturnType<typeof createOverlayLayer>
     sync: () => void
     fit: () => void
   } | null>(null)
@@ -139,8 +149,12 @@ export function LegMap(props: LegMapProps) {
       },
     })
     legTool.interaction.setActive(false)
+    const overlays = createOverlayLayer(
+      () => p().highlightId ?? null,
+      () => overprintSizes(context).lineWidth,
+    )
 
-    for (const layer of [baseLayer, detailLayer, ...leg.layers, legTool.previewLayer]) map.addLayer(layer)
+    for (const layer of [baseLayer, detailLayer, overlays.layer, ...leg.layers, legTool.previewLayer]) map.addLayer(layer)
     map.addInteraction(legTool.interaction)
     pointer = trackPointerOnMap(map, () => {
       legTool.refresh()
@@ -198,7 +212,7 @@ export function LegMap(props: LegMapProps) {
       view.animate({ center, resolution, rotation, duration: FIT_DURATION })
     }
 
-    ctx.current = { baseLayer, detailLayer, map, leg, legTool, sync, fit }
+    ctx.current = { baseLayer, detailLayer, map, leg, legTool, overlays, sync, fit }
     return () => {
       legTool.dispose()
       pointer?.dispose()
@@ -260,7 +274,27 @@ export function LegMap(props: LegMapProps) {
     ctx.current?.sync()
   }, [props.routes, props.highlightId])
 
-  const drawingActive = !!props.drawing && !!props.leg
+  const { overlays, overlaysFaded = false } = props
+  useEffect(() => {
+    ctx.current?.overlays.sync(overlays ?? [], overlaysFaded)
+  }, [overlays, overlaysFaded])
+  useEffect(() => {
+    ctx.current?.overlays.refresh()
+  }, [props.highlightId])
+
+  const freeDrawType = props.freeDraw?.type ?? null
+  useEffect(() => {
+    const c = ctx.current
+    if (!c || !freeDrawType) return
+    const free = createFreeDraw(freeDrawType, (coords) => propsRef.current.freeDraw?.onDrawn(coords))
+    c.map.addInteraction(free.draw)
+    return () => {
+      c.map.removeInteraction(free.draw)
+      free.dispose()
+    }
+  }, [freeDrawType])
+
+  const drawingActive = !!props.drawing && !!props.leg && !freeDrawType
   useEffect(() => {
     ctx.current?.legTool.interaction.setActive(drawingActive)
   }, [drawingActive])
@@ -269,7 +303,7 @@ export function LegMap(props: LegMapProps) {
     <div
       ref={containerRef}
       className={page ? 'h-full w-full' : 'h-full w-full [&_.ol-control]:hidden'}
-      style={{ cursor: drawingActive ? 'crosshair' : undefined }}
+      style={{ cursor: drawingActive || freeDrawType ? 'crosshair' : undefined }}
     />
   )
 }

@@ -28,3 +28,6 @@ guidelines
 
 # Game maps are local only for now
 public/game-maps/
+
+# Autorouting debug images
+autoroute-out/

@@ -11,12 +11,14 @@ import { compareRoutes, routePath } from '@/geo/leg'
 import { formatDistance } from '@/geo/scale'
 import { type CrossingsResult, useContourCrossings } from '@/hooks/useContourCrossings'
 import {
+  courseLeg,
+  FREE_LEG,
   type LegSelection,
-  legRoutes,
   selectLegEnd,
   selectLegHeight,
   selectLegStart,
   useMapStore,
+  useSelectedLegRoutes,
 } from '@/state/store'
 
 const FREE = 'free'
@@ -29,14 +31,9 @@ export function LegPanel() {
   const start = useMapStore(selectLegStart)
   const end = useMapStore(selectLegEnd)
   const controls = useMapStore((s) => s.controls)
-  const freeLeg = useMapStore((s) => s.freeLeg)
   const selectedLeg = useMapStore((s) => s.selectedLeg)
-  const allRoutes = useMapStore((s) => s.routes)
   const selectLeg = useMapStore((s) => s.selectLeg)
-  const routes = useMemo(
-    () => legRoutes({ controls, freeLeg, selectedLeg, routes: allRoutes }),
-    [controls, freeLeg, selectedLeg, allRoutes],
-  )
+  const routes = useSelectedLegRoutes()
   const legs = useMemo(() => courseLegs(controls), [controls])
   const free = selectedLeg.kind === 'free'
   const originalScale = useMapStore((s) => s.originalScale)
@@ -91,8 +88,8 @@ export function LegPanel() {
         <Select
           value={legValue(selectedLeg)}
           onValueChange={(v) => {
-            const leg = legs.find((l) => legValue({ kind: 'course', ...l }) === v)
-            selectLeg(leg ? { kind: 'course', startId: leg.startId, endId: leg.endId } : { kind: 'free' })
+            const leg = legs.find((l) => legValue(courseLeg(l)) === v)
+            selectLeg(leg ? courseLeg(leg) : FREE_LEG)
           }}
         >
           <SelectTrigger size="sm" className="w-full" aria-label="Leg">
@@ -100,7 +97,7 @@ export function LegPanel() {
           </SelectTrigger>
           <SelectContent>
             {legs.map((l) => (
-              <SelectItem key={legValue({ kind: 'course', ...l })} value={legValue({ kind: 'course', ...l })}>
+              <SelectItem key={legValue(courseLeg(l))} value={legValue(courseLeg(l))}>
                 Leg {l.label}
               </SelectItem>
             ))}

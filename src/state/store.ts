@@ -1,6 +1,8 @@
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist'
+import { useMemo } from 'react'
 import { create } from 'zustand'
 import { detectContourInterval } from '@/geo/contours'
+import { courseLegs } from '@/geo/course'
 import {
   type ColourShares,
   guessStandard,
@@ -14,6 +16,7 @@ import { analyzePage, type PageAnalysis } from '@/pdf/analyzePage'
 import { pageColourShares } from '@/pdf/detectStandard'
 import { detectScale, getPageText, type ScaleCandidate } from '@/pdf/detectScale'
 import { loadPdf } from '@/pdf/pdfjs'
+import { errorMessage } from '@/lib/utils'
 import { pushSnapshot, redo, undo } from './history'
 import { mapKey, type PageMemory, recallPage, recallScale, rememberPage, rememberScale } from './mapMemory'
 
@@ -183,14 +186,23 @@ const snapshotOf = (s: MapState): EditSnapshot => ({
   measurements: s.measurements,
 })
 
-const FREE: LegSelection = { kind: 'free' }
+export const FREE_LEG: LegSelection = { kind: 'free' }
+
+/** Selection of the course leg between these controls. */
+export const courseLeg = (ids: { startId: string; endId: string }): LegSelection => ({ kind: 'course', ...ids })
+
+/** The course's first leg, or the free leg when there is no course. */
+export function firstLegSelection(controls: readonly { id: string }[]): LegSelection {
+  const [first] = courseLegs(controls)
+  return first ? courseLeg(first) : FREE_LEG
+}
 
 /** Cleared whenever a different page is shown. */
 const EMPTY_PAGE_CONTENT = {
   measurements: [],
   controls: [],
   freeLeg: { start: null, end: null } as FreeLeg,
-  selectedLeg: FREE as LegSelection,
+  selectedLeg: FREE_LEG,
   routes: [],
   legHeights: {},
   hoveredRouteId: null,
@@ -294,7 +306,7 @@ export const useMapStore = create<MapState>()((set, get) => {
       if (get().doc === doc && get().page && opts?.promptScale !== false) set({ scalePromptOpen: true })
     } catch (err) {
       if (token === loadToken) {
-        set({ loading: false, loadingStage: null, error: err instanceof Error ? err.message : String(err) })
+        set({ loading: false, loadingStage: null, error: errorMessage(err) })
       }
     }
   },
@@ -338,7 +350,7 @@ export const useMapStore = create<MapState>()((set, get) => {
       if (!remembered) rememberCurrentPage(get())
     } catch (err) {
       if (token === loadToken) {
-        set({ loading: false, loadingStage: null, error: err instanceof Error ? err.message : String(err) })
+        set({ loading: false, loadingStage: null, error: errorMessage(err) })
       }
     }
   },
@@ -386,7 +398,7 @@ export const useMapStore = create<MapState>()((set, get) => {
       const selectFirst = s.selectedLeg.kind === 'free' && !s.freeLeg.start && controls.length === 2
       return {
         controls,
-        selectedLeg: selectFirst ? { kind: 'course', startId: controls[0].id, endId: controls[1].id } : s.selectedLeg,
+        selectedLeg: selectFirst ? firstLegSelection(controls) : s.selectedLeg,
       }
     }),
   removeControl: (id) =>
@@ -395,7 +407,7 @@ export const useMapStore = create<MapState>()((set, get) => {
       const sel = s.selectedLeg
       let selectedLeg = sel
       if (sel.kind === 'course' && (sel.startId === id || sel.endId === id)) {
-        selectedLeg = controls.length >= 2 ? { kind: 'course', startId: controls[0].id, endId: controls[1].id } : FREE
+        selectedLeg = firstLegSelection(controls)
       }
       return {
         controls,
@@ -409,7 +421,7 @@ export const useMapStore = create<MapState>()((set, get) => {
       const ids = new Set(s.controls.map((c) => c.id))
       return {
         controls: [],
-        selectedLeg: FREE,
+        selectedLeg: FREE_LEG,
         routes: s.routes.filter((r) => !ids.has(r.fromId) && !ids.has(r.toId)),
         hoveredRouteId: null,
       }
@@ -522,6 +534,15 @@ export const isLegRoute = (r: Route, ids: { startId: string; endId: string }) =>
 export function legRoutes(s: LegContent & Pick<MapState, 'routes'>): Route[] {
   const ids = selectLegIds(s)
   return ids ? s.routes.filter((r) => isLegRoute(r, ids)) : []
+}
+
+/** Routes of the selected leg, kept while they don't change. */
+export function useSelectedLegRoutes(): Route[] {
+  const controls = useMapStore((s) => s.controls)
+  const freeLeg = useMapStore((s) => s.freeLeg)
+  const selectedLeg = useMapStore((s) => s.selectedLeg)
+  const routes = useMapStore((s) => s.routes)
+  return useMemo(() => legRoutes({ controls, freeLeg, selectedLeg, routes }), [controls, freeLeg, selectedLeg, routes])
 }
 
 export type { MapState }

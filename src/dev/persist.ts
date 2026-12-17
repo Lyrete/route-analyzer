@@ -4,7 +4,7 @@
  */
 import { NEXT_PAGE, onViewChanged, setPendingView, snapshotCurrentView, type ViewSnapshot } from '@/map/viewHandoff'
 import type { MapStandardId, StandardSource } from '@/geo/standards'
-import { type Control, type EditSnapshot, type MapState, type Route, type Tool, useMapStore } from '@/state/store'
+import { type Control, type EditSnapshot, FREE_LEG, type MapState, type Route, type Tool, useMapStore } from '@/state/store'
 
 const DB = 'route-analyzer-dev'
 const STORE = 'state'
@@ -116,7 +116,7 @@ function migrate(session: Session): Session {
     content: {
       controls: [],
       freeLeg: { start, end },
-      selectedLeg: { kind: 'free' },
+      selectedLeg: FREE_LEG,
       routes: start && end ? content.routes.map((r) => ({ ...r, fromId: start.id, toId: end.id })) : [],
       legHeights: {},
       measurements: content.measurements,

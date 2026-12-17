@@ -1,5 +1,6 @@
-import { CheckIcon, CopyIcon, LoaderCircleIcon, Share2Icon } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { CheckIcon, CopyIcon, Share2Icon } from 'lucide-react'
+import { useState } from 'react'
+import { Loading } from '@/components/Loading'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -11,7 +12,8 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { createShareLink, type ShareLink } from '@/share/shareLink'
+import { useAsync } from '@/hooks/useAsync'
+import { createShareLink } from '@/share/shareLink'
 import { useMapStore } from '@/state/store'
 
 /** "Share" button: makes a link with the course, its routes and the map around it. */
@@ -41,41 +43,22 @@ export function ShareDialog() {
   )
 }
 
-type State = { status: 'loading' } | { status: 'ready'; link: ShareLink } | { status: 'error'; message: string }
-
 function ShareLinkView() {
-  const [state, setState] = useState<State>({ status: 'loading' })
+  const link = useAsync(() => createShareLink(useMapStore.getState()), [])
   const [copied, setCopied] = useState(false)
-
-  useEffect(() => {
-    let cancelled = false
-    createShareLink(useMapStore.getState())
-      .then((link) => !cancelled && setState({ status: 'ready', link }))
-      .catch((e: unknown) => {
-        if (!cancelled) setState({ status: 'error', message: e instanceof Error ? e.message : String(e) })
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [])
+  const [copyFailed, setCopyFailed] = useState(false)
 
   const copy = (url: string) =>
     navigator.clipboard.writeText(url).then(
       () => setCopied(true),
-      () => setState({ status: 'error', message: 'Could not copy the link.' }),
+      () => setCopyFailed(true),
     )
 
-  if (state.status === 'loading') {
-    return (
-      <span className="flex items-center gap-2 text-sm text-muted-foreground">
-        <LoaderCircleIcon className="size-4 animate-spin" />
-        Creating link…
-      </span>
-    )
-  }
-  if (state.status === 'error') return <p className="text-sm text-destructive">{state.message}</p>
+  if (link.status === 'loading') return <Loading>Creating link…</Loading>
+  if (link.status === 'error') return <p className="text-sm text-destructive">{link.message}</p>
+  if (copyFailed) return <p className="text-sm text-destructive">Could not copy the link.</p>
 
-  const { url, length } = state.link
+  const { url, length } = link.value
   return (
     <>
       <div className="flex flex-col gap-2">

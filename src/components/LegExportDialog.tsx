@@ -1,5 +1,6 @@
-import { DownloadIcon, ImageIcon, LoaderCircleIcon } from 'lucide-react'
+import { DownloadIcon, ImageIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { Loading } from '@/components/Loading'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -11,6 +12,8 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog'
 import { renderLegImage } from '@/export/legImage'
+import { useAsync } from '@/hooks/useAsync'
+import { canvasToBlob } from '@/lib/canvas'
 import { legRoutes, selectLegEnd, selectLegStart, selectStandard, selectTargetScale, useMapStore } from '@/state/store'
 
 const FILE_NAME = 'leg-analysis.png'
@@ -41,62 +44,40 @@ export function LegExportDialog() {
   )
 }
 
-type Preview = { status: 'loading' } | { status: 'ready'; url: string } | { status: 'error'; message: string }
+async function renderPng(): Promise<Blob> {
+  const s = useMapStore.getState()
+  const start = selectLegStart(s)
+  const end = selectLegEnd(s)
+  if (!s.page || !s.pageSizeMm || !start || !end) throw new Error('Place a leg first.')
+  const canvas = await renderLegImage({
+    page: s.page,
+    pageSizeMm: s.pageSizeMm,
+    start,
+    end,
+    routes: legRoutes(s),
+    originalScale: s.originalScale,
+    targetScale: selectTargetScale(s),
+    standard: selectStandard(s),
+  })
+  return canvasToBlob(canvas, 'image/png')
+}
 
 function LegImagePreview() {
-  const [preview, setPreview] = useState<Preview>({ status: 'loading' })
-
-  useEffect(() => {
-    const s = useMapStore.getState()
-    const start = selectLegStart(s)
-    const end = selectLegEnd(s)
-    if (!s.page || !s.pageSizeMm || !start || !end) return
-    let url: string | null = null
-    let cancelled = false
-    renderLegImage({
-      page: s.page,
-      pageSizeMm: s.pageSizeMm,
-      start,
-      end,
-      routes: legRoutes(s),
-      originalScale: s.originalScale,
-      targetScale: selectTargetScale(s),
-      standard: selectStandard(s),
-    })
-      .then((canvas) => new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png')))
-      .then((blob) => {
-        if (cancelled) return
-        if (!blob) throw new Error('Could not create the image.')
-        url = URL.createObjectURL(blob)
-        setPreview({ status: 'ready', url })
-      })
-      .catch((e: unknown) => {
-        if (!cancelled) setPreview({ status: 'error', message: e instanceof Error ? e.message : String(e) })
-      })
-    return () => {
-      cancelled = true
-      if (url) URL.revokeObjectURL(url)
-    }
-  }, [])
+  const png = useAsync(() => renderPng().then((blob) => URL.createObjectURL(blob)), [])
+  const url = png.status === 'ready' ? png.value : null
+  useEffect(() => (url ? () => URL.revokeObjectURL(url) : undefined), [url])
 
   return (
     <>
       <div className="flex max-h-[65vh] min-h-48 items-center justify-center overflow-auto rounded-md border bg-muted/40">
-        {preview.status === 'loading' && (
-          <span className="flex items-center gap-2 text-sm text-muted-foreground">
-            <LoaderCircleIcon className="size-4 animate-spin" />
-            Rendering…
-          </span>
-        )}
-        {preview.status === 'error' && <span className="text-sm text-destructive">{preview.message}</span>}
-        {preview.status === 'ready' && (
-          <img src={preview.url} alt="Leg analysis" className="max-h-[65vh] max-w-full object-contain" />
-        )}
+        {png.status === 'loading' && <Loading>Rendering…</Loading>}
+        {png.status === 'error' && <span className="text-sm text-destructive">{png.message}</span>}
+        {url && <img src={url} alt="Leg analysis" className="max-h-[65vh] max-w-full object-contain" />}
       </div>
       <DialogFooter>
-        <Button asChild={preview.status === 'ready'} disabled={preview.status !== 'ready'}>
-          {preview.status === 'ready' ? (
-            <a href={preview.url} download={FILE_NAME}>
+        <Button asChild={!!url} disabled={!url}>
+          {url ? (
+            <a href={url} download={FILE_NAME}>
               <DownloadIcon />
               Download PNG
             </a>

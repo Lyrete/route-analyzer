@@ -1,6 +1,7 @@
 import { renderRegion } from '@/pdf/renderRegion'
 import { courseLegs } from '@/geo/course'
-import { isLegRoute, type MapState, useMapStore } from '@/state/store'
+import { canvasToBlob } from '@/lib/canvas'
+import { firstLegSelection, isLegRoute, type MapState, useMapStore } from '@/state/store'
 import { imagePdf } from './imagePdf'
 import { courseExtent, fromSharedCourse, pack, type SharedImageType, toSharedCourse, unpack } from './payload'
 
@@ -12,16 +13,11 @@ const MAX_IMAGE_BYTES = 200 * 1024
 const PX_PER_MM = [6, 5, 4, 3]
 const QUALITIES = [0.7, 0.5]
 
-const toBlob = (canvas: HTMLCanvasElement, type: string, quality?: number) =>
-  new Promise<Blob>((resolve, reject) =>
-    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Could not create the map image.'))), type, quality),
-  )
-
 /** Encodes as WebP, or JPEG where the browser can't make WebP (Safari). */
 async function encode(canvas: HTMLCanvasElement, quality: number): Promise<{ blob: Blob; type: SharedImageType }> {
-  const webp = await toBlob(canvas, 'image/webp', quality)
+  const webp = await canvasToBlob(canvas, 'image/webp', quality)
   if (webp.type === 'image/webp') return { blob: webp, type: 'image/webp' }
-  return { blob: await toBlob(canvas, 'image/jpeg', quality), type: 'image/jpeg' }
+  return { blob: await canvasToBlob(canvas, 'image/jpeg', quality), type: 'image/jpeg' }
 }
 
 export interface ShareLink {
@@ -77,7 +73,7 @@ async function toJpeg(image: Uint8Array, type: SharedImageType) {
   ctx.fillRect(0, 0, canvas.width, canvas.height)
   ctx.drawImage(bitmap, 0, 0)
   bitmap.close()
-  const jpeg = new Uint8Array(await (await toBlob(canvas, 'image/jpeg', 0.95)).arrayBuffer())
+  const jpeg = new Uint8Array(await (await canvasToBlob(canvas, 'image/jpeg', 0.95)).arrayBuffer())
   return { jpeg, size: [canvas.width, canvas.height] as [number, number] }
 }
 
@@ -92,10 +88,9 @@ export async function openShareLink(hash: string) {
   })
   if (!useMapStore.getState().page) return
   const content = fromSharedCourse(course)
-  const legs = courseLegs(content.controls)
   useMapStore.setState({
     ...content,
-    selectedLeg: legs[0] ? { kind: 'course', startId: legs[0].startId, endId: legs[0].endId } : { kind: 'free' },
+    selectedLeg: firstLegSelection(content.controls),
     originalScale: course.originalScale,
     targetScale: course.targetScale,
     mapStandard: course.mapStandard,

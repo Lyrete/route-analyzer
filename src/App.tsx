@@ -16,6 +16,7 @@ import { Separator } from '@/components/ui/separator'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { useUndoRedoShortcuts } from '@/hooks/useUndoRedoShortcuts'
 import { DevReloadButton } from '@/dev/DevReloadButton'
+import { errorMessage } from '@/lib/utils'
 import { openShareLink, SHARE_PREFIX } from '@/share/shareLink'
 import { MapView } from '@/map/MapView'
 import { setPendingView, snapshotCurrentView } from '@/map/viewHandoff'
@@ -44,7 +45,7 @@ function useShareLinks() {
           openingShare = true
           return openShareLink(hash)
         })
-        .catch((e: unknown) => useMapStore.setState({ error: e instanceof Error ? e.message : String(e) }))
+        .catch((e: unknown) => useMapStore.setState({ error: errorMessage(e) }))
         .finally(() => {
           openingShare = false
         })

@@ -1,6 +1,6 @@
 import 'ol/ol.css'
 import OlMap from 'ol/Map.js'
-import View from 'ol/View.js'
+import type View from 'ol/View.js'
 import { defaults as defaultControls } from 'ol/control/defaults.js'
 import { defaults as defaultInteractions } from 'ol/interaction/defaults.js'
 import Modify from 'ol/interaction/Modify.js'
@@ -9,9 +9,8 @@ import type { FeatureLike } from 'ol/Feature.js'
 import type LineString from 'ol/geom/LineString.js'
 import type Point from 'ol/geom/Point.js'
 import ImageLayer from 'ol/layer/Image.js'
-import Projection from 'ol/proj/Projection.js'
 import type ImageSource from 'ol/source/Image.js'
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import { controlKind } from '@/geo/course'
 import { legUpRotation, rotatedBounds, rotatePoint, routePath } from '@/geo/leg'
 import { formatDistance, lineLength, mmToGround } from '@/geo/scale'
@@ -25,13 +24,14 @@ import {
   selectStandard,
   selectTargetScale,
   useMapStore,
+  useSelectedLegRoutes,
 } from '@/state/store'
 import { crossingsKey, useContourStore } from '@/state/contours'
 import { createCourseTool } from './courseTool'
 import { createLegLayers, type LegStyleContext, overprintSizes, routePointStyle, type SymbolKind, symbolRadius } from './legLayers'
 import { createLegTool } from './legTool'
 import { createMeasureDraw, createMeasureLayer, type FormatLength } from './measure'
-import { createPdfBaseSource, createPdfDetailSource } from './pdfImageSource'
+import { createPageView, showPdfPage } from './pageView'
 import { type PointerTracker, trackPointerOnMap } from './pointer'
 import { getCurrentView, notifyViewChanged, pendingViewFor, setCurrentView } from './viewHandoff'
 
@@ -98,8 +98,6 @@ function sameView(a: ViewState, b: ViewState): boolean {
   )
 }
 
-let projectionCounter = 0
-
 export function MapView() {
   const containerRef = useRef<HTMLDivElement>(null)
   const ctx = useRef<{
@@ -131,11 +129,7 @@ export function MapView() {
   const selectedLeg = useMapStore((s) => s.selectedLeg)
   const legStart = useMapStore(selectLegStart)
   const legEnd = useMapStore(selectLegEnd)
-  const allRoutes = useMapStore((s) => s.routes)
-  const routes = useMemo(
-    () => legRoutes({ controls, freeLeg, selectedLeg, routes: allRoutes }),
-    [controls, freeLeg, selectedLeg, allRoutes],
-  )
+  const routes = useSelectedLegRoutes()
   const hoveredRouteId = useMapStore((s) => s.hoveredRouteId)
   const historyVersion = useMapStore((s) => s.historyVersion)
   const legFocused = useMapStore((s) => s.legFocused)
@@ -394,19 +388,8 @@ export function MapView() {
       store().setRendering(false)
       return
     }
-    const [w, h] = pageSizeMm
-    const extent = [0, 0, w, h]
-    const projection = new Projection({ code: `pdf-page-${++projectionCounter}`, units: 'pixels', extent })
-    const view = new View({
-      projection,
-      extent,
-      constrainOnlyCenter: true,
-      showFullExtent: true,
-      // Rotated only by the leg focus (rotate interactions are disabled).
-      constrainRotation: false,
-      maxResolution: Math.max(w, h) / 100, // whole page in ~100 px
-      minResolution: 0.002, // 500 px per paper mm
-    })
+    // Rotated only by the leg focus.
+    const { view, projection, extent } = createPageView(pageSizeMm, 'pdf-page')
     c.map.setView(view)
     setCurrentView(view)
     // Labels are placed in screen space.
@@ -420,37 +403,22 @@ export function MapView() {
       view.fit(extent, { padding: [24, 24, 24, 24] })
     }
 
-    const base = createPdfBaseSource(page, pageSizeMm, projection)
     store().setRendering(true)
-    c.baseLayer.setSource(base.source)
-    // Until the base image is ready, the detail layer covers every zoom level.
-    c.detailLayer.setSource(createPdfDetailSource(page, pageSizeMm, projection))
-    c.detailLayer.setMaxResolution(Infinity)
-    c.detailLayer.setVisible(true)
-
+    // A raster map has nothing sharper to show than its own image.
+    const nativePxPerMm = analysis.kind === 'raster' && analysis.rasterDpi != null ? analysis.rasterDpi / 25.4 : null
+    const shown = showPdfPage({ base: c.baseLayer, detail: c.detailLayer }, page, pageSizeMm, projection, {
+      nativePxPerMm,
+    })
     let cancelled = false
-    base.ready
+    shown.ready
+      .catch(() => {})
       .finally(() => {
         if (!cancelled) store().setRendering(false)
-      })
-      .then(() => {
-        if (cancelled) return
-        // A raster map has nothing sharper to show than its own image.
-        const nativePxPerMm = analysis.rasterDpi != null ? analysis.rasterDpi / 25.4 : null
-        if (analysis.kind === 'raster' && nativePxPerMm != null && nativePxPerMm <= base.pxPerMm) {
-          c.detailLayer.setVisible(false)
-        } else {
-          // Only render details once the base image would be upscaled on screen.
-          c.detailLayer.setMaxResolution(window.devicePixelRatio / base.pxPerMm)
-        }
-      })
-      .catch(() => {
-        // Cancelled or failed: keep using the detail layer at all zoom levels.
       })
 
     return () => {
       cancelled = true
-      base.cancel()
+      shown.cancel()
       store().setRendering(false)
     }
   }, [page, pageSizeMm, analysis])

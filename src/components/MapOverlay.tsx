@@ -1,4 +1,5 @@
-import { FileUpIcon, LoaderCircleIcon } from 'lucide-react'
+import { FileUpIcon } from 'lucide-react'
+import { Loading } from '@/components/Loading'
 import { UploadButton } from '@/components/UploadButton'
 import { type LoadingStage, useMapStore } from '@/state/store'
 
@@ -21,9 +22,8 @@ export function MapOverlay() {
     return (
       // Dims (and blocks) a map that is being replaced or isn't drawn yet.
       <div className="absolute inset-0 flex items-center justify-center bg-background/60">
-        <div className="flex items-center gap-2.5 rounded-lg border bg-background px-4 py-3 text-sm shadow-sm">
-          <LoaderCircleIcon className="size-4 animate-spin text-muted-foreground" />
-          {STAGE_TEXT[stage]}
+        <div className="rounded-lg border bg-background px-4 py-3 shadow-sm">
+          <Loading className="gap-2.5 text-foreground">{STAGE_TEXT[stage]}</Loading>
         </div>
       </div>
     )

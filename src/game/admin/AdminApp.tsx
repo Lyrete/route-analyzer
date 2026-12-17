@@ -11,6 +11,7 @@ import { DevReloadButton } from '@/dev/DevReloadButton'
 import { compareRoutes, type Coord } from '@/geo/leg'
 import { formatDistance } from '@/geo/scale'
 import { ROUTE_COLORS } from '@/geo/symbols'
+import { errorMessage } from '@/lib/utils'
 import { COURSES } from '../courses'
 import { LegMap, type LegMapOverlay, type LegMapRoute } from '../LegMap'
 import { courseLegs, type RoutesFile } from '../legs'
@@ -95,7 +96,7 @@ export default function AdminApp() {
     let cancelled = false
     loadMapPage(course.map).then(
       (p) => !cancelled && setLoaded({ key: mapKey, page: p }),
-      (err: unknown) => !cancelled && setLoaded({ key: mapKey, error: err instanceof Error ? err.message : String(err) }),
+      (err: unknown) => !cancelled && setLoaded({ key: mapKey, error: errorMessage(err) }),
     )
     return () => {
       cancelled = true

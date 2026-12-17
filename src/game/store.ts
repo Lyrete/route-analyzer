@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import type { Coord } from '@/geo/leg'
 import { ROUTE_COLORS } from '@/geo/symbols'
+import { errorMessage } from '@/lib/utils'
 import { COURSES } from './courses'
 import { type CourseRoutes, type GameCourse, type GameLeg, playableLegs, type RoutesFile } from './legs'
 import { type GameMapPage, loadMapPage } from './mapPage'
@@ -100,7 +101,7 @@ export const useGameStore = create<GameState>()((set, get) => ({
     loadMapPage(course.map).then(
       (map) => token === loadToken && set({ map, mapLoading: false }),
       (err: unknown) =>
-        token === loadToken && set({ mapLoading: false, mapError: err instanceof Error ? err.message : String(err) }),
+        token === loadToken && set({ mapLoading: false, mapError: errorMessage(err) }),
     )
   },
   quit: () => set({ course: null, legs: [], results: [], ...legState(undefined) }),

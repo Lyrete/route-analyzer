@@ -1,10 +1,8 @@
 import 'ol/ol.css'
 import OlMap from 'ol/Map.js'
-import View from 'ol/View.js'
 import { defaults as defaultControls } from 'ol/control/defaults.js'
 import { defaults as defaultInteractions } from 'ol/interaction/defaults.js'
 import ImageLayer from 'ol/layer/Image.js'
-import Projection from 'ol/proj/Projection.js'
 import type ImageSource from 'ol/source/Image.js'
 import { type Ref, useEffect, useImperativeHandle, useLayoutEffect, useRef } from 'react'
 import { type Coord, legUpRotation, rotatedBounds, rotatePoint, routePath } from '@/geo/leg'
@@ -12,7 +10,7 @@ import { lineLength } from '@/geo/scale'
 import { MAP_STANDARDS, type MapStandardId } from '@/geo/standards'
 import { createLegLayers, type LegStyleContext, overprintSizes, symbolRadius } from '@/map/legLayers'
 import { createLegTool } from '@/map/legTool'
-import { createPdfBaseSource, createPdfDetailSource } from '@/map/pdfImageSource'
+import { createPageView, showPdfPage } from '@/map/pageView'
 import { type PointerTracker, trackPointerOnMap } from '@/map/pointer'
 import type { GameMapPage } from './mapPage'
 import { createFreeDraw, createOverlayLayer, type LegMapOverlay } from './overlays'
@@ -75,8 +73,6 @@ const FIT_MARGIN = 0.25
 const FIT_DURATION = 350
 const START_ID = 'leg-start'
 const END_ID = 'leg-end'
-
-let projectionCounter = 0
 
 /**
  * A map page turned so a leg runs from the bottom (start) to the top (end), with route lines
@@ -226,41 +222,16 @@ export function LegMap(props: LegMapProps) {
   useEffect(() => {
     const c = ctx.current
     if (!c || !page) return
-    const [w, h] = page.sizeMm
-    const extent = [0, 0, w, h]
-    const projection = new Projection({ code: `leg-map-${++projectionCounter}`, units: 'pixels', extent })
-    const view = new View({
-      projection,
-      extent,
-      constrainOnlyCenter: true,
-      showFullExtent: true,
-      constrainRotation: false,
-      maxResolution: Math.max(w, h) / 100,
-      minResolution: 0.002,
-    })
+    const { view, projection, extent } = createPageView(page.sizeMm, 'leg-map')
     c.map.setView(view)
     // Labels are placed in screen space.
     view.on('change:rotation', () => c.leg.refresh())
     view.fit(extent, { padding: [24, 24, 24, 24] })
 
-    const base = createPdfBaseSource(page.page, page.sizeMm, projection)
-    c.baseLayer.setSource(base.source)
-    // Until the base image is ready, the detail layer covers every zoom level.
-    c.detailLayer.setSource(createPdfDetailSource(page.page, page.sizeMm, projection))
-    c.detailLayer.setMaxResolution(Infinity)
-    let cancelled = false
-    base.ready
-      .then(() => {
-        // Only render details once the base image would be upscaled on screen.
-        if (!cancelled) c.detailLayer.setMaxResolution(window.devicePixelRatio / base.pxPerMm)
-      })
-      .catch(() => {})
+    const shown = showPdfPage({ base: c.baseLayer, detail: c.detailLayer }, page.page, page.sizeMm, projection)
     c.sync()
     c.fit()
-    return () => {
-      cancelled = true
-      base.cancel()
-    }
+    return shown.cancel
   }, [page])
 
   // A different leg: frame it.

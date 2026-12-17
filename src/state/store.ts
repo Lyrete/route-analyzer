@@ -97,6 +97,8 @@ interface MapState {
   contourInterval: number
 
   tool: Tool
+  /** A shared course is shown: nothing can be edited (measuring still works). */
+  viewOnly: boolean
   measurements: Measurement[]
 
   /** The course in order: start, numbered controls, finish (the last one). */
@@ -271,6 +273,7 @@ export const useMapStore = create<MapState>()((set, get) => {
   mapStandardEvidence: null,
   contourInterval: MAP_STANDARDS['issprom-2019'].defaultInterval,
   tool: 'pan',
+  viewOnly: false,
   historyVersion: 0,
   ...EMPTY_PAGE_CONTENT,
 
@@ -285,7 +288,7 @@ export const useMapStore = create<MapState>()((set, get) => {
       }
       const previous = get().doc
       const key = mapKey(doc.fingerprints[0], file.name)
-      set({ doc, file, fileName: file.name, mapKey: key, rememberedScale: recallScale(key), page: null, pageSizeMm: null, analysis: null, ...EMPTY_PAGE_CONTENT })
+      set({ doc, file, fileName: file.name, viewOnly: false, mapKey: key, rememberedScale: recallScale(key), page: null, pageSizeMm: null, analysis: null, ...EMPTY_PAGE_CONTENT })
       void previous?.loadingTask.destroy()
       await get().setPage(1)
       if (get().doc === doc && get().page && opts?.promptScale !== false) set({ scalePromptOpen: true })
@@ -368,7 +371,8 @@ export const useMapStore = create<MapState>()((set, get) => {
       const { [legKey(ids)]: _old, ...rest } = s.legHeights
       return { legHeights: dh == null ? rest : { ...rest, [legKey(ids)]: dh } }
     }, opts?.record),
-  setTool: (tool) => set({ tool }),
+  // The viewer has no course or leg editing.
+  setTool: (tool) => set((s) => (s.viewOnly && (tool === 'course' || tool === 'leg') ? {} : { tool })),
   setRendering: (rendering) => set({ rendering }),
   addMeasurement: (coords) =>
     edit((s) => ({ measurements: [...s.measurements, { id: crypto.randomUUID(), coords }] })),

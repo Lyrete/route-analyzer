@@ -46,6 +46,7 @@ export function LegPanel() {
   const removeRoute = useMapStore((s) => s.removeRoute)
   const setHoveredRoute = useMapStore((s) => s.setHoveredRoute)
   const clearLeg = useMapStore((s) => s.clearLeg)
+  const viewOnly = useMapStore((s) => s.viewOnly)
 
   const contourInterval = useMapStore((s) => s.contourInterval)
   const legHeight = useMapStore(selectLegHeight)
@@ -61,7 +62,8 @@ export function LegPanel() {
   )
 
   let hint: string
-  if (tool !== 'leg') hint = 'Choose Leg in the toolbar to compare route choices between two controls.'
+  if (viewOnly) hint = 'Shared course: routes of the selected leg.'
+  else if (tool !== 'leg') hint = 'Choose Leg in the toolbar to compare route choices between two controls.'
   else if (!start) hint = 'Click the map to place the start control.'
   else if (!end) hint = 'Click the map to place the end control.'
   else
@@ -76,7 +78,7 @@ export function LegPanel() {
           <div className="flex items-center gap-1">
             <LegExportDialog />
             {/* A course leg keeps its controls; only its routes are cleared. */}
-            {(free || routes.length > 0) && (
+            {!viewOnly && (free || routes.length > 0) && (
               <Button size="xs" variant="ghost" onClick={clearLeg}>
                 Clear
               </Button>
@@ -102,7 +104,7 @@ export function LegPanel() {
                 Leg {l.label}
               </SelectItem>
             ))}
-            <SelectItem value={FREE}>Free leg</SelectItem>
+            {!viewOnly && <SelectItem value={FREE}>Free leg</SelectItem>}
           </SelectContent>
         </Select>
       )}
@@ -116,7 +118,7 @@ export function LegPanel() {
         </p>
       )}
 
-      {comparison && comparison.routes.length > 0 && <HeightFields />}
+      {comparison && comparison.routes.length > 0 && (viewOnly ? <HeightInfo /> : <HeightFields />)}
 
       {comparison && comparison.routes.length > 0 && (
         <ul className="flex flex-col gap-1">
@@ -134,14 +136,18 @@ export function LegPanel() {
                 <span className="mt-1 size-3 shrink-0 rounded-full" style={{ backgroundColor: route.color }} />
                 <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <div className="flex items-center gap-2">
-                    <input
-                      className="min-w-0 flex-1 truncate bg-transparent text-sm font-medium outline-none focus-visible:underline"
-                      value={route.name}
-                      aria-label="Route name"
-                      // One undo step per rename, not per keystroke.
-                      onFocus={checkpoint}
-                      onChange={(e) => renameRoute(route.id, e.target.value, { record: false })}
-                    />
+                    {viewOnly ? (
+                      <span className="min-w-0 flex-1 truncate text-sm font-medium">{route.name}</span>
+                    ) : (
+                      <input
+                        className="min-w-0 flex-1 truncate bg-transparent text-sm font-medium outline-none focus-visible:underline"
+                        value={route.name}
+                        aria-label="Route name"
+                        // One undo step per rename, not per keystroke.
+                        onFocus={checkpoint}
+                        onChange={(e) => renameRoute(route.id, e.target.value, { record: false })}
+                      />
+                    )}
                     <span className="text-sm font-semibold tabular-nums">{formatDistance(stats.length)}</span>
                   </div>
                   <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground tabular-nums">
@@ -156,14 +162,16 @@ export function LegPanel() {
                   </div>
                   <ClimbLine result={crossings[route.id]} interval={contourInterval} dh={legHeight} />
                 </div>
-                <Button
-                  size="icon-xs"
-                  variant="ghost"
-                  aria-label={`Remove ${route.name}`}
-                  onClick={() => removeRoute(route.id)}
-                >
-                  <XIcon />
-                </Button>
+                {!viewOnly && (
+                  <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-label={`Remove ${route.name}`}
+                    onClick={() => removeRoute(route.id)}
+                  >
+                    <XIcon />
+                  </Button>
+                )}
               </li>
             )
           })}
@@ -193,6 +201,24 @@ function ClimbLine({ result, interval, dh }: { result: CrossingsResult; interval
         </span>
       )}
     </span>
+  )
+}
+
+/** The selected leg's height difference and the map's contour interval, read-only. */
+function HeightInfo() {
+  const legHeight = useMapStore(selectLegHeight)
+  const contourInterval = useMapStore((s) => s.contourInterval)
+  return (
+    <p className="flex flex-wrap gap-x-3 text-xs tabular-nums">
+      {legHeight != null && (
+        <span>
+          <span className="text-muted-foreground">Height diff.</span> {legHeight} m
+        </span>
+      )}
+      <span>
+        <span className="text-muted-foreground">Contour interval</span> {contourInterval} m
+      </span>
+    </p>
   )
 }
 

@@ -50,8 +50,8 @@ const legStyleContext: LegStyleContext = {
   hoveredRouteId: () => store().hoveredRouteId,
   hoveredControlId: () => hover.controlId,
   rotation: () => getCurrentView()?.getRotation() ?? 0,
-  // In the leg tool the course is faded apart from the selected leg (all of it for the free leg).
-  highlightLeg: () => (store().tool === 'leg' ? (selectLegIds(store()) ?? NO_LEG) : null),
+  // In the leg tool and the viewer the course is faded apart from the selected leg (all of it for the free leg).
+  highlightLeg: () => (store().tool === 'leg' || store().viewOnly ? (selectLegIds(store()) ?? NO_LEG) : null),
   crossings: (path) => {
     const s = store()
     const ctx = s.page && { page: s.page, standard: selectStandard(s), originalScale: s.originalScale }

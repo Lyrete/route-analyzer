@@ -33,6 +33,10 @@ export function PrivacyInfo() {
             about maps you've opened: the file name, the scale, and the detected map standard and contour interval.
             The map itself is not stored. Your light or dark theme choice is remembered too.
           </p>
+          <p>
+            Sharing a course puts the course and a lower-resolution image of the map around it into the link
+            itself. Nothing is uploaded, but anyone you give the link to can see them.
+          </p>
           <p className="text-muted-foreground">
             This information stays in this browser only. Clearing the site's data in your browser settings removes
             it.
